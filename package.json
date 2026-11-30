@@ -48,7 +48,7 @@
     "oxfmt": "0.80.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
-    "vite": "8.3.8"
+    "vite": "8.4.0"
   },
   "trustedDependencies": [
     "@moenarch/editor-core",
