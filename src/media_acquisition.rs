@@ -290,7 +290,7 @@ fn is_remote(source_url: &str) -> bool {
 
 impl MediaAcquisition {
     fn mark_deleted(&mut self, reason: &str, content_fnv1a64: Option<String>) {
-        self.deleted_at = Some(chrono::Utc::now().to_rfc3339());
+        self.deleted_at = Some(jiff::Timestamp::now().to_string());
         self.deletion_reason = Some(reason.to_string());
         self.content_fnv1a64 = content_fnv1a64;
     }
@@ -686,7 +686,7 @@ async fn download_into(
         height: probe.height,
         duration_seconds: probe.duration_seconds,
         yt_dlp_args_redacted: report.args_redacted,
-        acquired_at: chrono::Utc::now().to_rfc3339(),
+        acquired_at: jiff::Timestamp::now().to_string(),
         deleted_at: None,
         deletion_reason: None,
         content_fnv1a64: None,

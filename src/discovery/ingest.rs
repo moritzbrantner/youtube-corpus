@@ -264,7 +264,7 @@ fn seed_target(source: &CorpusSource) -> Option<DiscoveredYouTubeTarget> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
     use serde_json::to_value;
     use uuid::Uuid;
 
@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn workflow_input_matches_claim_executor_contract() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let target = DiscoveryTarget {
             id: Uuid::nil(),
             kind: DiscoveryKind::Video,

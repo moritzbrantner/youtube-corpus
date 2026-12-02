@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{PgPool, Row};
@@ -21,7 +21,7 @@ pub struct TranscriptQualitySummary {
     pub segment_count: u64,
     pub reasons: Value,
     pub is_preferred: bool,
-    pub evaluated_at: DateTime<Utc>,
+    pub evaluated_at: Timestamp,
 }
 
 pub async fn refresh_video_quality(
@@ -252,7 +252,7 @@ fn quality_from_row(row: sqlx::postgres::PgRow) -> anyhow::Result<TranscriptQual
         segment_count: segment_count.max(0) as u64,
         reasons: row.try_get("reasons")?,
         is_preferred: row.try_get("is_preferred")?,
-        evaluated_at: row.try_get("evaluated_at")?,
+        evaluated_at: crate::db_time::get_ts(&row, "evaluated_at")?,
     })
 }
 

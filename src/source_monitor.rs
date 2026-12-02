@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -34,7 +34,7 @@ pub fn wake() {
 
 /// Enabled sources due at `now` that are not being checked. A source whose initial history is
 /// still being listed waits until its snapshot is recorded (Atlas 1.10).
-pub async fn due_sources(pool: &PgPool, now: DateTime<Utc>) -> anyhow::Result<Vec<Uuid>> {
+pub async fn due_sources(pool: &PgPool, now: Timestamp) -> anyhow::Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar(
         "SELECT s.id FROM corpus_subscriptions s
          WHERE s.enabled
@@ -46,7 +46,7 @@ pub async fn due_sources(pool: &PgPool, now: DateTime<Utc>) -> anyhow::Result<Ve
                            WHERE b.subscription_id = s.id AND b.state = 'discovering')
          ORDER BY s.next_check_at NULLS FIRST, s.id",
     )
-    .bind(now)
+    .bind(crate::db_time::db_ts(now))
     .bind(STALE_CHECK_SECONDS)
     .fetch_all(pool)
     .await?)
@@ -74,7 +74,7 @@ pub async fn run_due_checks(
     pool: &PgPool,
     database_url: &str,
     lister: Arc<dyn SourceLister>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<Vec<JoinHandle<anyhow::Result<SubscriptionCheckReport>>>> {
     let mut handles = Vec::new();
     for id in due_sources(pool, now).await? {
@@ -104,8 +104,8 @@ pub async fn run_due_checks(
 }
 
 /// How long the scheduler may sleep before the earliest enabled source becomes due.
-async fn idle_time(pool: &PgPool, now: DateTime<Utc>) -> anyhow::Result<Duration> {
-    let next: Option<DateTime<Utc>> = sqlx::query_scalar(
+async fn idle_time(pool: &PgPool, now: Timestamp) -> anyhow::Result<Duration> {
+    let next: Option<jiff_sqlx::Timestamp> = sqlx::query_scalar(
         "SELECT min(s.next_check_at) FROM corpus_subscriptions s
          WHERE s.enabled AND s.check_started_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM corpus_source_backfills b
@@ -115,8 +115,7 @@ async fn idle_time(pool: &PgPool, now: DateTime<Utc>) -> anyhow::Result<Duration
     .await?;
     Ok(match next {
         None => MAX_IDLE,
-        Some(next) => (next - now)
-            .to_std()
+        Some(next) => Duration::try_from(next.to_jiff().duration_since(now))
             .unwrap_or(Duration::ZERO)
             .clamp(Duration::from_secs(1), MAX_IDLE),
     })
@@ -139,7 +138,7 @@ pub fn spawn_scheduler(database_url: String) {
         }
         let lister: Arc<dyn SourceLister> = Arc::new(YtDlpLister);
         loop {
-            match run_due_checks(&pool, &database_url, lister.clone(), Utc::now()).await {
+            match run_due_checks(&pool, &database_url, lister.clone(), Timestamp::now()).await {
                 Ok(handles) => {
                     for handle in handles {
                         tokio::spawn(async move {
@@ -162,7 +161,7 @@ pub fn spawn_scheduler(database_url: String) {
                 }
                 Err(error) => tracing::warn!(%error, "source scheduler pass failed"),
             }
-            let idle = idle_time(&pool, Utc::now()).await.unwrap_or(MAX_IDLE);
+            let idle = idle_time(&pool, Timestamp::now()).await.unwrap_or(MAX_IDLE);
             let _ = tokio::time::timeout(idle, SCHEDULE_WAKE.notified()).await;
         }
     });

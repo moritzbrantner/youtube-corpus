@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::json;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -382,11 +382,11 @@ fn target_from_row(row: sqlx::postgres::PgRow) -> anyhow::Result<DiscoveryTarget
         workflow_run_id: row.try_get("workflow_run_id")?,
         attempt_count: u32::try_from(attempt_count)?,
         last_error: row.try_get("last_error")?,
-        discovered_at: row.try_get("discovered_at")?,
-        updated_at: row.try_get("updated_at")?,
-        claimed_at: row.try_get("claimed_at")?,
-        claim_expires_at: row.try_get("claim_expires_at")?,
-        completed_at: row.try_get("completed_at")?,
+        discovered_at: crate::db_time::get_ts(&row, "discovered_at")?,
+        updated_at: crate::db_time::get_ts(&row, "updated_at")?,
+        claimed_at: crate::db_time::get_ts(&row, "claimed_at")?,
+        claim_expires_at: crate::db_time::get_ts(&row, "claim_expires_at")?,
+        completed_at: crate::db_time::get_ts(&row, "completed_at")?,
     })
 }
 
@@ -404,6 +404,6 @@ fn evidence_from_row(row: sqlx::postgres::PgRow) -> anyhow::Result<DiscoveryEvid
         relevance: row.try_get("relevance")?,
         novelty: row.try_get("novelty")?,
         depth: u32::try_from(depth)?,
-        created_at: row.try_get::<DateTime<Utc>, _>("created_at")?,
+        created_at: crate::db_time::get_ts::<Timestamp>(&row, "created_at")?,
     })
 }

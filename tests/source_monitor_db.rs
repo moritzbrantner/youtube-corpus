@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Method, Request, StatusCode};
-use chrono::{DateTime, Duration, DurationRound, Utc};
+use jiff::{tz::TimeZone, SignedDuration, Timestamp};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -168,7 +168,7 @@ async fn add_source(
             items: history.to_vec(),
             reported_count: Some(history.len() as u64),
         },
-        Utc::now().date_naive(),
+        Timestamp::now().to_zoned_datetime(TimeZone::UTC).date(),
     )
     .await
     .unwrap();
@@ -179,7 +179,7 @@ async fn run(
     pool: &PgPool,
     database_url: &str,
     lister: &Arc<FixtureLister>,
-    now: DateTime<Utc>,
+    now: jiff::Timestamp,
 ) -> Vec<SubscriptionCheckReport> {
     let handles = run_due_checks(pool, database_url, lister.clone(), now)
         .await
@@ -254,8 +254,8 @@ async fn sources_are_checked_on_their_own_schedules() {
         .unwrap();
     let lister = Arc::new(FixtureLister::default());
     // Sources are created at real time; the injected clock starts from there.
-    let t0 = Utc::now().duration_round(Duration::seconds(1)).unwrap() + Duration::seconds(1);
-    let at = |minutes: i64| t0 + Duration::minutes(minutes);
+    let t0 = Timestamp::now().round(jiff::Unit::Second).unwrap() + SignedDuration::from_secs(1);
+    let at = |minutes: i64| t0 + SignedDuration::from_mins(minutes);
 
     let (a1, a2) = (video("a history 1"), video("a history 2"));
     let hourly = add_source(
@@ -418,7 +418,7 @@ async fn sources_are_checked_on_their_own_schedules() {
         &subscription(&pool, &hourly).await,
         CheckDispatch::Enqueue,
         lister.as_ref(),
-        Utc::now(),
+        Timestamp::now(),
     )
     .await
     .unwrap();
@@ -501,7 +501,7 @@ async fn sources_are_checked_on_their_own_schedules() {
     // The server stops for many intervals; a check was running when it stopped.
     sqlx::query("UPDATE corpus_subscriptions SET check_started_at = $2 WHERE id = $1")
         .bind(review.id)
-        .bind(at(29 * 60))
+        .bind(youtube_corpus::db_time::db_ts(at(29 * 60)))
         .execute(&pool)
         .await
         .unwrap();
@@ -541,21 +541,21 @@ async fn sources_are_checked_on_their_own_schedules() {
     // Afterwards each source resumes its own interval from the catch-up check.
     assert_eq!(
         subscription(&pool, &hourly).await.next_check_at,
-        Some(restart + Duration::hours(1))
+        Some(restart + SignedDuration::from_hours(1))
     );
     assert_eq!(
         subscription(&pool, &review).await.next_check_at,
-        Some(restart + Duration::minutes(10))
+        Some(restart + SignedDuration::from_mins(10))
     );
     assert_eq!(
         subscription(&pool, &daily).await.next_check_at,
-        Some(restart + Duration::days(1))
+        Some(restart + SignedDuration::from_hours(24))
     );
     let reports = run(
         &pool,
         &database_url,
         &lister,
-        restart + Duration::minutes(11),
+        restart + SignedDuration::from_mins(11),
     )
     .await;
     assert_eq!(checked(&reports), ids(&[&review]));

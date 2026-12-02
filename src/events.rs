@@ -192,7 +192,7 @@ pub struct ClaimExtraction {
     pub source_byte_start: i32,
     pub source_byte_end: i32,
     pub confidence: f32,
-    pub extracted_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub extracted_at: Option<jiff::Timestamp>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -653,7 +653,7 @@ pub async fn event_profile(
                     source_byte_start: row.try_get("source_byte_start")?,
                     source_byte_end: row.try_get("source_byte_end")?,
                     confidence: row.try_get("extraction_confidence")?,
-                    extracted_at: row.try_get("extracted_at")?,
+                    extracted_at: crate::db_time::get_ts(row, "extracted_at")?,
                 }),
             };
             Ok(EventClaim {

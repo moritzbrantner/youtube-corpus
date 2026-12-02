@@ -793,14 +793,13 @@ pub(crate) fn publication_date(row: &sqlx::postgres::PgRow) -> anyhow::Result<Op
     let timestamp: Option<i64> = row.try_get("timestamp")?;
     let release_timestamp: Option<i64> = row.try_get("release_timestamp")?;
     Ok(upload_date
-        .and_then(|value| chrono::NaiveDate::parse_from_str(value.trim(), "%Y%m%d").ok())
+        .and_then(|value| crate::backfill::parse_compact_date(value.trim()))
         .or_else(|| {
             timestamp
                 .or(release_timestamp)
-                .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-                .map(|value| value.date_naive())
+                .and_then(crate::backfill::utc_date_from_unix_seconds)
         })
-        .map(|date| date.format("%Y-%m-%d").to_string()))
+        .map(|date| date.strftime("%Y-%m-%d").to_string()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

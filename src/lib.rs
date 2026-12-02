@@ -13,6 +13,8 @@ pub mod corpora;
 pub mod corpus_export;
 pub mod corpus_stats;
 pub mod db;
+#[doc(hidden)]
+pub mod db_time;
 pub mod detector_status;
 pub mod detectors;
 pub mod diagnostics;

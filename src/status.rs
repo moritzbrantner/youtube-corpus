@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::types::Json;
@@ -43,16 +43,16 @@ pub struct MonitoredSourceStatus {
     pub source_url: String,
     pub name: Option<String>,
     pub enabled: bool,
-    pub last_checked_at: Option<DateTime<Utc>>,
-    pub last_ingested_at: Option<DateTime<Utc>>,
+    pub last_checked_at: Option<Timestamp>,
+    pub last_ingested_at: Option<Timestamp>,
     pub items_seen: u64,
     pub items_discovered: u64,
     pub items_indexed: u64,
     pub items_without_transcript: u64,
     pub items_failed: u64,
     pub items_filtered: u64,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,8 +93,8 @@ pub struct VideoStatus {
     pub categories: Vec<String>,
     pub tags: Vec<String>,
     pub metadata: Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 pub async fn corpus_status(request: CorpusStatusRequest) -> anyhow::Result<CorpusStatusReport> {
@@ -179,16 +179,16 @@ pub async fn list_monitored_sources(
                 source_url: row.try_get("source_url")?,
                 name: row.try_get("name")?,
                 enabled: row.try_get("enabled")?,
-                last_checked_at: row.try_get("last_checked_at")?,
-                last_ingested_at: row.try_get("last_ingested_at")?,
+                last_checked_at: crate::db_time::get_ts(&row, "last_checked_at")?,
+                last_ingested_at: crate::db_time::get_ts(&row, "last_ingested_at")?,
                 items_seen: row_count(&row, "items_seen")?,
                 items_discovered: row_count(&row, "items_discovered")?,
                 items_indexed: row_count(&row, "items_indexed")?,
                 items_without_transcript: row_count(&row, "items_without_transcript")?,
                 items_failed: row_count(&row, "items_failed")?,
                 items_filtered: row_count(&row, "items_filtered")?,
-                created_at: row.try_get("created_at")?,
-                updated_at: row.try_get("updated_at")?,
+                created_at: crate::db_time::get_ts(&row, "created_at")?,
+                updated_at: crate::db_time::get_ts(&row, "updated_at")?,
             })
         })
         .collect()
@@ -308,8 +308,8 @@ async fn list_videos_with_pool(
                 categories,
                 tags,
                 metadata: metadata.0,
-                created_at: row.try_get("created_at")?,
-                updated_at: row.try_get("updated_at")?,
+                created_at: crate::db_time::get_ts(&row, "created_at")?,
+                updated_at: crate::db_time::get_ts(&row, "updated_at")?,
             })
         })
         .collect()
