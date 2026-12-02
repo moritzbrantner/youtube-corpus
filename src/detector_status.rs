@@ -1,5 +1,5 @@
 //! Persistent per-detector observations. Attempts never schedule work themselves.
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -33,8 +33,8 @@ pub struct DetectorStatus {
     /// Retained evidence is reported even when disabled or the latest attempt failed.
     pub output_count: i64,
     pub message: Option<String>,
-    pub started_at: Option<DateTime<Utc>>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub started_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -236,9 +236,11 @@ async fn status_for_plan(
                 state: state.clone(),
                 output_count: count,
                 message: message.clone(),
-                started_at: attempt.map(|r| r.try_get("started_at")).transpose()?,
+                started_at: attempt
+                    .map(|r| crate::db_time::get_ts(r, "started_at"))
+                    .transpose()?,
                 finished_at: attempt
-                    .map(|r| r.try_get("finished_at"))
+                    .map(|r| crate::db_time::get_ts::<Option<Timestamp>>(r, "finished_at"))
                     .transpose()?
                     .flatten(),
             };
@@ -338,8 +340,8 @@ pub struct AttemptSummary {
     /// `running` only while the owning backend still holds the stage lock, else `interrupted`.
     pub state: StageState,
     pub message: Option<String>,
-    pub started_at: DateTime<Utc>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub started_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
     /// Whether this is the newest attempt of its video's stage; older ones are superseded.
     pub latest: bool,
 }
@@ -399,8 +401,8 @@ fn attempt_summary(row: &sqlx::postgres::PgRow) -> anyhow::Result<AttemptSummary
             row.try_get("alive")?,
         )?,
         message: row.try_get("message")?,
-        started_at: row.try_get("started_at")?,
-        finished_at: row.try_get("finished_at")?,
+        started_at: crate::db_time::get_ts(row, "started_at")?,
+        finished_at: crate::db_time::get_ts(row, "finished_at")?,
         latest: row.try_get("latest")?,
     })
 }

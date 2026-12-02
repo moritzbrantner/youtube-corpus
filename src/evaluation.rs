@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -35,8 +35,8 @@ pub struct EvaluationCase {
     pub top_k: i64,
     pub notes: Option<String>,
     pub targets: Vec<EvaluationTarget>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -81,7 +81,7 @@ pub struct EvaluationRunReport {
     pub ndcg_at_k: f64,
     pub mean_latency_ms: f64,
     pub cases: Vec<EvaluationCaseReport>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 pub async fn record_judgment(
@@ -311,7 +311,7 @@ pub async fn run_evaluation(
         .sum::<f64>()
         / divisor;
     let id = Uuid::new_v4();
-    let created_at = Utc::now();
+    let created_at = Timestamp::now();
     let result = EvaluationRunReport {
         id,
         corpus_id,
@@ -338,7 +338,7 @@ pub async fn run_evaluation(
     .bind(result.ndcg_at_k)
     .bind(result.mean_latency_ms)
     .bind(serde_json::to_value(&result)?)
-    .bind(result.created_at)
+    .bind(crate::db_time::db_ts(result.created_at))
     .execute(pool)
     .await?;
     Ok(result)
@@ -392,8 +392,8 @@ async fn load_case(pool: &PgPool, id: Uuid) -> anyhow::Result<Option<EvaluationC
         top_k: row.try_get("top_k")?,
         notes: row.try_get("notes")?,
         targets,
-        created_at: row.try_get("created_at")?,
-        updated_at: row.try_get("updated_at")?,
+        created_at: crate::db_time::get_ts(&row, "created_at")?,
+        updated_at: crate::db_time::get_ts(&row, "updated_at")?,
     }))
 }
 

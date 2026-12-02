@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Row};
@@ -39,8 +39,8 @@ pub struct MediaProcessingRun {
     pub video_id: Uuid,
     pub modality: MediaModality,
     pub provenance: ProcessingProvenance,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -73,8 +73,8 @@ pub struct FaceObservation {
     pub detection_score: Option<f64>,
     pub embedding_dimensions: Option<u32>,
     pub quality: Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -102,8 +102,8 @@ pub struct FaceTrack {
     pub end_seconds: f64,
     pub embedding_dimensions: Option<u32>,
     pub quality: Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -130,8 +130,8 @@ pub struct VoiceObservation {
     pub transcript_segment_id: Option<Uuid>,
     pub embedding_dimensions: Option<u32>,
     pub quality: Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -158,8 +158,8 @@ pub struct VoiceTrack {
     pub end_seconds: f64,
     pub embedding_dimensions: Option<u32>,
     pub quality: Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -681,8 +681,8 @@ fn processing_run_from_row(row: sqlx::postgres::PgRow) -> anyhow::Result<MediaPr
             config_hash: row.try_get("config_hash")?,
             processing_config: row.try_get("processing_config")?,
         },
-        created_at: row.try_get("created_at")?,
-        updated_at: row.try_get("updated_at")?,
+        created_at: crate::db_time::get_ts(&row, "created_at")?,
+        updated_at: crate::db_time::get_ts(&row, "updated_at")?,
     })
 }
 
@@ -705,8 +705,8 @@ fn face_observation_from_row(row: sqlx::postgres::PgRow) -> anyhow::Result<FaceO
         detection_score: row.try_get("detection_score")?,
         embedding_dimensions: embedding_dimensions.map(|value| value.max(0) as u32),
         quality: row.try_get("quality")?,
-        created_at: row.try_get("created_at")?,
-        updated_at: row.try_get("updated_at")?,
+        created_at: crate::db_time::get_ts(&row, "created_at")?,
+        updated_at: crate::db_time::get_ts(&row, "updated_at")?,
     })
 }
 
@@ -723,8 +723,8 @@ fn voice_observation_from_row(row: sqlx::postgres::PgRow) -> anyhow::Result<Voic
         transcript_segment_id: row.try_get("transcript_segment_id")?,
         embedding_dimensions: embedding_dimensions.map(|value| value.max(0) as u32),
         quality: row.try_get("quality")?,
-        created_at: row.try_get("created_at")?,
-        updated_at: row.try_get("updated_at")?,
+        created_at: crate::db_time::get_ts(&row, "created_at")?,
+        updated_at: crate::db_time::get_ts(&row, "updated_at")?,
     })
 }
 
@@ -737,8 +737,8 @@ struct TrackRow {
     end_seconds: f64,
     embedding_dimensions: Option<u32>,
     quality: Value,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 fn track_from_row(
@@ -755,8 +755,8 @@ fn track_from_row(
         end_seconds: row.try_get("end_seconds")?,
         embedding_dimensions: embedding_dimensions.map(|value| value.max(0) as u32),
         quality: row.try_get("quality")?,
-        created_at: row.try_get("created_at")?,
-        updated_at: row.try_get("updated_at")?,
+        created_at: crate::db_time::get_ts(&row, "created_at")?,
+        updated_at: crate::db_time::get_ts(&row, "updated_at")?,
     })
 }
 

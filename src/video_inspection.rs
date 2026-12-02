@@ -40,7 +40,7 @@ pub struct TranscriptStreamEvidence {
     pub is_preferred: bool,
     pub processor: String,
     pub processor_version: String,
-    pub retrieved_at: chrono::DateTime<chrono::Utc>,
+    pub retrieved_at: jiff::Timestamp,
     pub processing_revision: i64,
     pub segments: Vec<TranscriptSegmentEvidence>,
 }
@@ -110,7 +110,7 @@ pub async fn inspect_video(
                 processor: row.try_get("processor")?,
                 processor_version: row.try_get("processor_version")?,
                 is_preferred: row.try_get("is_preferred")?,
-                retrieved_at: row.try_get("retrieved_at")?,
+                retrieved_at: crate::db_time::get_ts(&row, "retrieved_at")?,
                 processing_revision: row.try_get("processing_revision")?,
                 segments: Vec::new(),
             })

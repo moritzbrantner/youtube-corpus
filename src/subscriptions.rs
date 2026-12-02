@@ -2,8 +2,8 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 
-use chrono::{DateTime, Utc};
 use clap::ValueEnum;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -182,19 +182,19 @@ pub struct Subscription {
     /// How often the server checks this source while it is enabled (Atlas 1.18).
     pub check_interval_seconds: u64,
     /// When the server's scheduler checks this source next; overdue while in the past.
-    pub next_check_at: Option<DateTime<Utc>>,
+    pub next_check_at: Option<Timestamp>,
     /// Set while a check of this source runs.
-    pub check_started_at: Option<DateTime<Utc>>,
-    pub last_checked_at: Option<DateTime<Utc>>,
-    pub last_ingested_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub check_started_at: Option<Timestamp>,
+    pub last_checked_at: Option<Timestamp>,
+    pub last_ingested_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckSubscriptionsReport {
-    pub checked_at: DateTime<Utc>,
+    pub checked_at: Timestamp,
     pub subscriptions_checked: u64,
     pub videos_discovered: u64,
     pub new_videos: u64,
@@ -371,7 +371,7 @@ pub async fn check_subscriptions(
     }
 
     let subscriptions = load_subscriptions(&pool, request.id, request.include_disabled).await?;
-    let checked_at = Utc::now();
+    let checked_at = Timestamp::now();
     let mut items = Vec::new();
     let mut videos_discovered = 0;
     let mut new_videos = 0;
@@ -416,7 +416,7 @@ pub async fn check_one(
     subscription: &Subscription,
     dispatch: CheckDispatch,
     lister: &dyn SourceLister,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<SubscriptionCheckReport> {
     if !claim_check(pool, subscription.id, now).await? {
         return Ok(SubscriptionCheckReport {
@@ -452,11 +452,7 @@ fn empty_report(subscription: &Subscription, status: &str) -> SubscriptionCheckR
 }
 
 /// Marks the source as being checked unless another check of it is running.
-async fn claim_check(
-    pool: &PgPool,
-    subscription_id: Uuid,
-    now: DateTime<Utc>,
-) -> anyhow::Result<bool> {
+async fn claim_check(pool: &PgPool, subscription_id: Uuid, now: Timestamp) -> anyhow::Result<bool> {
     let claimed = sqlx::query(
         "UPDATE corpus_subscriptions SET check_started_at = $2
          WHERE id = $1
@@ -465,7 +461,7 @@ async fn claim_check(
          RETURNING id",
     )
     .bind(subscription_id)
-    .bind(now)
+    .bind(crate::db_time::db_ts(now))
     .bind(STALE_CHECK_SECONDS)
     .fetch_optional(pool)
     .await?;
@@ -477,7 +473,7 @@ async fn finish_check(
     pool: &PgPool,
     subscription: &Subscription,
     report: &SubscriptionCheckReport,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<()> {
     if report.status == "waiting_for_history" {
         // Nothing was checked yet; the source becomes due again once its history is recorded.
@@ -504,7 +500,7 @@ async fn finish_check(
          WHERE id = $1",
     )
     .bind(subscription.id)
-    .bind(now)
+    .bind(crate::db_time::db_ts(now))
     .bind(report.ingest.is_some())
     .bind(&report.status)
     .bind(&report.message)
@@ -740,12 +736,12 @@ fn subscription_from_row(row: PgRow) -> anyhow::Result<Subscription> {
             &row.try_get::<String, _>("processing_policy")?,
         )?,
         check_interval_seconds: row.try_get::<i64, _>("check_interval_seconds")? as u64,
-        next_check_at: row.try_get("next_check_at")?,
-        check_started_at: row.try_get("check_started_at")?,
-        last_checked_at: row.try_get("last_checked_at")?,
-        last_ingested_at: row.try_get("last_ingested_at")?,
-        created_at: row.try_get("created_at")?,
-        updated_at: row.try_get("updated_at")?,
+        next_check_at: crate::db_time::get_ts(&row, "next_check_at")?,
+        check_started_at: crate::db_time::get_ts(&row, "check_started_at")?,
+        last_checked_at: crate::db_time::get_ts(&row, "last_checked_at")?,
+        last_ingested_at: crate::db_time::get_ts(&row, "last_ingested_at")?,
+        created_at: crate::db_time::get_ts(&row, "created_at")?,
+        updated_at: crate::db_time::get_ts(&row, "updated_at")?,
     })
 }
 
@@ -970,7 +966,7 @@ pub struct PendingItem {
     pub channel: Option<String>,
     pub duration_seconds: Option<f64>,
     pub upload_date: Option<String>,
-    pub first_seen_at: DateTime<Utc>,
+    pub first_seen_at: Timestamp,
 }
 
 pub async fn list_pending_items(
@@ -996,7 +992,7 @@ pub async fn list_pending_items(
                 channel: row.try_get("channel")?,
                 duration_seconds: row.try_get("duration_seconds")?,
                 upload_date: row.try_get("upload_date")?,
-                first_seen_at: row.try_get("first_seen_at")?,
+                first_seen_at: crate::db_time::get_ts(&row, "first_seen_at")?,
             })
         })
         .collect()

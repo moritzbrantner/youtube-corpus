@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{PgPool, Row};
@@ -40,8 +40,8 @@ pub struct ResearchAnnotation {
     pub processing_config: Value,
     pub revision: u64,
     pub content_checksum: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -193,8 +193,8 @@ fn annotation_from_row(row: sqlx::postgres::PgRow) -> anyhow::Result<ResearchAnn
         processing_config: row.try_get("processing_config")?,
         revision: revision.max(0) as u64,
         content_checksum: row.try_get("content_checksum")?,
-        created_at: row.try_get("created_at")?,
-        updated_at: row.try_get("updated_at")?,
+        created_at: crate::db_time::get_ts(&row, "created_at")?,
+        updated_at: crate::db_time::get_ts(&row, "updated_at")?,
     })
 }
 

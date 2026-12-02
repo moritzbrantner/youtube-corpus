@@ -189,7 +189,7 @@ pub struct WorkflowSummary {
     pub version: i32,
     pub fingerprint: String,
     pub stages: Vec<WorkflowStage>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: jiff::Timestamp,
 }
 
 /// The latest version of a definition, with the editor document to reopen it.
@@ -213,7 +213,7 @@ pub struct SaveWorkflow {
 type VersionRow = (
     Uuid,
     String,
-    chrono::DateTime<chrono::Utc>,
+    jiff_sqlx::Timestamp,
     i32,
     String,
     Value,
@@ -240,7 +240,7 @@ fn definition(row: VersionRow) -> Result<WorkflowDefinition, DetectorError> {
             version,
             fingerprint,
             stages: stages_from_compiled(&compiled)?,
-            updated_at,
+            updated_at: updated_at.into(),
         },
         document,
         compiled,
@@ -436,8 +436,8 @@ pub struct WorkflowRun {
     pub state: String,
     pub report: Option<RunReport>,
     pub message: Option<String>,
-    pub started_at: chrono::DateTime<chrono::Utc>,
-    pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub started_at: jiff::Timestamp,
+    pub finished_at: Option<jiff::Timestamp>,
 }
 
 /// The definition as one corpus sees it: its effective stages and this corpus's runs.
@@ -497,8 +497,8 @@ type RunRow = (
     String,
     Option<Value>,
     Option<String>,
-    chrono::DateTime<chrono::Utc>,
-    Option<chrono::DateTime<chrono::Utc>>,
+    jiff_sqlx::Timestamp,
+    Option<jiff_sqlx::Timestamp>,
 );
 
 macro_rules! select_runs {
@@ -525,8 +525,8 @@ fn run(row: RunRow) -> Result<WorkflowRun, DetectorError> {
         state: row.7,
         report: row.8.map(decode).transpose()?,
         message: row.9,
-        started_at: row.10,
-        finished_at: row.11,
+        started_at: row.10.into(),
+        finished_at: row.11.map(Into::into),
     })
 }
 

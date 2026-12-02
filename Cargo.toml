@@ -13,7 +13,8 @@ rust-version = "1.95"
 [dependencies]
 anyhow = "1.0"
 axum = "0.8.9"
-chrono = { version = "0.4", features = ["serde"] }
+jiff = { version = "1", features = ["serde"] }
+jiff-sqlx = { version = "1", features = ["postgres", "serde"] }
 clap = { version = "4.5", features = ["derive"] }
 mime_guess = "2.0.5"
 open = "5.3.5"
@@ -27,7 +28,6 @@ sqlx = { version = "0.9", default-features = false, features = [
   "runtime-tokio",
   "tls-rustls-ring-webpki",
   "postgres",
-  "chrono",
   "uuid",
   "json",
   "migrate",

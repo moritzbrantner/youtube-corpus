@@ -18,7 +18,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{civil::Date, tz::TimeZone, Timestamp};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use tokio::sync::Notify;
@@ -114,11 +114,7 @@ pub const REASON_DATE_UNKNOWN: &str = "publish_date_unknown";
 pub type Selection = Result<(), &'static str>;
 
 /// Applies a scope to a snapshot listed in the source's displayed order.
-pub fn select_entries(
-    scope: HistoryScope,
-    items: &[VideoItem],
-    today: NaiveDate,
-) -> Vec<Selection> {
+pub fn select_entries(scope: HistoryScope, items: &[VideoItem], today: Date) -> Vec<Selection> {
     items
         .iter()
         .enumerate()
@@ -133,7 +129,7 @@ pub fn select_entries(
                 }
             }
             HistoryScope::Recent { days } => match publication_date(item) {
-                Some(date) if date >= today - chrono::Duration::days(i64::from(days)) => Ok(()),
+                Some(date) if date >= today - jiff::Span::new().days(i64::from(days)) => Ok(()),
                 Some(_) => Err(REASON_OUTSIDE_WINDOW),
                 None => Err(REASON_DATE_UNKNOWN),
             },
@@ -142,18 +138,40 @@ pub fn select_entries(
 }
 
 /// Publication date from yt-dlp's `upload_date` (YYYYMMDD) or, failing that, its timestamps.
-pub fn publication_date(item: &VideoItem) -> Option<NaiveDate> {
+pub fn publication_date(item: &VideoItem) -> Option<Date> {
     item.upload_date
         .as_deref()
         .or(item.metadata.upload_date.as_deref())
-        .and_then(|value| NaiveDate::parse_from_str(value, "%Y%m%d").ok())
+        .and_then(parse_compact_date)
         .or_else(|| {
             item.metadata
                 .timestamp
                 .or(item.metadata.release_timestamp)
-                .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
-                .map(|value| value.date_naive())
+                .and_then(utc_date_from_unix_seconds)
         })
+}
+
+/// Parses yt-dlp's `YYYYMMDD` dates (exactly eight digits, a valid calendar day).
+pub(crate) fn parse_compact_date(value: &str) -> Option<Date> {
+    if value.len() != 8 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let year = value[0..4].parse().ok()?;
+    let month = value[4..6].parse().ok()?;
+    let day = value[6..8].parse().ok()?;
+    Date::new(year, month, day).ok()
+}
+
+/// The UTC calendar date of a Unix timestamp in seconds.
+pub(crate) fn utc_date_from_unix_seconds(seconds: i64) -> Option<Date> {
+    Timestamp::from_second(seconds)
+        .ok()
+        .map(|timestamp| timestamp.to_zoned_datetime(TimeZone::UTC).date())
+}
+
+/// Today's date in UTC.
+pub(crate) fn utc_today() -> Date {
+    Timestamp::now().to_zoned_datetime(TimeZone::UTC).date()
 }
 
 static DISCOVERY_WAKE: Notify = Notify::const_new();
@@ -236,9 +254,7 @@ pub async fn discover_next(pool: &PgPool) -> anyhow::Result<bool> {
     };
     let yt_dlp = discovery_config(&subscription.yt_dlp, scope == "recent");
     match crate::youtube::discover_collection_snapshot(&subscription.source_url, &yt_dlp).await {
-        Ok(snapshot) => {
-            record_snapshot(pool, backfill_id, snapshot, Utc::now().date_naive()).await?
-        }
+        Ok(snapshot) => record_snapshot(pool, backfill_id, snapshot, utc_today()).await?,
         Err(error) => fail_discovery(pool, backfill_id, &error.to_string()).await?,
     }
     Ok(true)
@@ -275,7 +291,7 @@ pub async fn record_snapshot(
     pool: &PgPool,
     backfill_id: Uuid,
     snapshot: CollectionSnapshot,
-    today: NaiveDate,
+    today: Date,
 ) -> anyhow::Result<()> {
     let row = sqlx::query(
         "SELECT subscription_id, scope, recent_days, limit_count, state
@@ -319,7 +335,7 @@ pub async fn record_snapshot(
         .bind(&item.source_url)
         .bind(&item.youtube_id)
         .bind(&item.title)
-        .bind(publication_date(item).map(|date| date.format("%Y%m%d").to_string()))
+        .bind(publication_date(item).map(|date| date.strftime("%Y%m%d").to_string()))
         .bind(selection.is_ok())
         .bind(selection.err())
         .execute(pool)
@@ -850,9 +866,9 @@ pub struct BackfillProgress {
     pub awaiting_review: i64,
     pub filtered: i64,
     pub canceled: i64,
-    pub created_at: DateTime<Utc>,
-    pub discovered_at: Option<DateTime<Utc>>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub created_at: jiff::Timestamp,
+    pub discovered_at: Option<jiff::Timestamp>,
+    pub finished_at: Option<jiff::Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -909,9 +925,9 @@ fn progress_from_row(row: sqlx::postgres::PgRow) -> anyhow::Result<BackfillProgr
         awaiting_review: row.try_get("awaiting_review")?,
         filtered: row.try_get("filtered")?,
         canceled: row.try_get("canceled")?,
-        created_at: row.try_get("created_at")?,
-        discovered_at: row.try_get("discovered_at")?,
-        finished_at: row.try_get("finished_at")?,
+        created_at: crate::db_time::get_ts(&row, "created_at")?,
+        discovered_at: crate::db_time::get_ts(&row, "discovered_at")?,
+        finished_at: crate::db_time::get_ts(&row, "finished_at")?,
     })
 }
 
@@ -1061,7 +1077,7 @@ mod tests {
             item(2, Some("20240101")),
             item(3, Some("20230101")),
         ];
-        let today = NaiveDate::from_ymd_opt(2026, 10, 25).unwrap();
+        let today = jiff::civil::date(2026, 10, 25);
         let selection = select_entries(HistoryScope::Limited { count: 2 }, &items, today);
         assert_eq!(selection, vec![Ok(()), Ok(()), Err(REASON_BEYOND_LIMIT)]);
     }
@@ -1070,12 +1086,12 @@ mod tests {
     fn recent_uses_publication_dates_and_reports_unknown_dates() {
         let mut dated_by_timestamp = item(3, None);
         dated_by_timestamp.metadata.timestamp = Some(
-            NaiveDate::from_ymd_opt(2026, 10, 20)
+            jiff::civil::date(2026, 10, 20)
+                .at(12, 0, 0, 0)
+                .to_zoned_datetime(TimeZone::UTC)
                 .unwrap()
-                .and_hms_opt(12, 0, 0)
-                .unwrap()
-                .and_utc()
-                .timestamp(),
+                .timestamp()
+                .as_second(),
         );
         let items = vec![
             item(1, Some("20261024")),
@@ -1083,7 +1099,7 @@ mod tests {
             dated_by_timestamp,
             item(4, None),
         ];
-        let today = NaiveDate::from_ymd_opt(2026, 10, 25).unwrap();
+        let today = jiff::civil::date(2026, 10, 25);
         let selection = select_entries(HistoryScope::Recent { days: 30 }, &items, today);
         assert_eq!(
             selection,
@@ -1099,7 +1115,7 @@ mod tests {
     #[test]
     fn full_selects_everything_and_none_nothing() {
         let items: Vec<_> = (1..=5).map(|index| item(index, None)).collect();
-        let today = NaiveDate::from_ymd_opt(2026, 10, 25).unwrap();
+        let today = jiff::civil::date(2026, 10, 25);
         assert!(select_entries(HistoryScope::Full, &items, today)
             .iter()
             .all(Result::is_ok));

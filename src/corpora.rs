@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Row};
@@ -18,8 +18,8 @@ pub struct Corpus {
     pub is_default: bool,
     pub video_count: u64,
     pub source_count: u64,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -37,14 +37,14 @@ pub struct CorpusSourceSummary {
     pub source_url: String,
     pub name: Option<String>,
     pub enabled: bool,
-    pub last_checked_at: Option<DateTime<Utc>>,
-    pub last_ingested_at: Option<DateTime<Utc>>,
+    pub last_checked_at: Option<Timestamp>,
+    pub last_ingested_at: Option<Timestamp>,
     pub last_check_status: Option<String>,
     pub last_check_message: Option<String>,
     /// Automatic check interval of this source (Atlas 1.18).
     pub check_interval_seconds: u64,
     /// When the server checks this source next; overdue while in the past.
-    pub next_check_at: Option<DateTime<Utc>>,
+    pub next_check_at: Option<Timestamp>,
     /// A check of this source is running.
     pub check_in_progress: bool,
     pub items_seen: u64,
@@ -119,8 +119,8 @@ pub struct CorpusVideoSummary {
     pub transcript_segments: u64,
     pub transcript_source_kinds: Vec<String>,
     pub processing_revision: Option<u64>,
-    pub last_retrieved_at: Option<DateTime<Utc>>,
-    pub updated_at: DateTime<Utc>,
+    pub last_retrieved_at: Option<Timestamp>,
+    pub updated_at: Timestamp,
     /// User labels assigned directly to the video in this corpus.
     pub labels: Vec<CorpusLabel>,
     /// Tracked sources of this corpus that discovered the video (Atlas 1.1).
@@ -381,12 +381,12 @@ pub async fn list_corpus_sources(
                 source_url: row.try_get("source_url")?,
                 name: row.try_get("name")?,
                 enabled: row.try_get("enabled")?,
-                last_checked_at: row.try_get("last_checked_at")?,
-                last_ingested_at: row.try_get("last_ingested_at")?,
+                last_checked_at: crate::db_time::get_ts(&row, "last_checked_at")?,
+                last_ingested_at: crate::db_time::get_ts(&row, "last_ingested_at")?,
                 last_check_status: row.try_get("last_check_status")?,
                 last_check_message: row.try_get("last_check_message")?,
                 check_interval_seconds: row.try_get::<i64, _>("check_interval_seconds")? as u64,
-                next_check_at: row.try_get("next_check_at")?,
+                next_check_at: crate::db_time::get_ts(&row, "next_check_at")?,
                 check_in_progress: row.try_get("check_in_progress")?,
                 items_seen: row_count(&row, "items_seen")?,
                 items_indexed: row_count(&row, "items_indexed")?,
@@ -553,8 +553,8 @@ pub async fn list_corpus_videos(
                 transcript_segments: row_count(&row, "transcript_segments")?,
                 transcript_source_kinds: source_kinds.0,
                 processing_revision: processing_revision.map(|value| value as u64),
-                last_retrieved_at: row.try_get("last_retrieved_at")?,
-                updated_at: row.try_get("updated_at")?,
+                last_retrieved_at: crate::db_time::get_ts(&row, "last_retrieved_at")?,
+                updated_at: crate::db_time::get_ts(&row, "updated_at")?,
                 labels: row.try_get::<Json<Vec<CorpusLabel>>, _>("labels")?.0,
                 sources: row.try_get::<Json<Vec<CorpusVideoSource>>, _>("sources")?.0,
                 added_directly: row.try_get("added_directly")?,
@@ -936,8 +936,8 @@ fn corpus_from_row(row: sqlx::postgres::PgRow) -> anyhow::Result<Corpus> {
         is_default: row.try_get("is_default")?,
         video_count: row_count(&row, "video_count")?,
         source_count: row_count(&row, "source_count")?,
-        created_at: row.try_get("created_at")?,
-        updated_at: row.try_get("updated_at")?,
+        created_at: crate::db_time::get_ts(&row, "created_at")?,
+        updated_at: crate::db_time::get_ts(&row, "updated_at")?,
     })
 }
 

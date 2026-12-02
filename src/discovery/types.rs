@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -162,11 +162,11 @@ pub struct DiscoveryTarget {
     pub workflow_run_id: Option<String>,
     pub attempt_count: u32,
     pub last_error: Option<String>,
-    pub discovered_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub claimed_at: Option<DateTime<Utc>>,
-    pub claim_expires_at: Option<DateTime<Utc>>,
-    pub completed_at: Option<DateTime<Utc>>,
+    pub discovered_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub claimed_at: Option<Timestamp>,
+    pub claim_expires_at: Option<Timestamp>,
+    pub completed_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -182,7 +182,7 @@ pub struct DiscoveryEvidence {
     pub relevance: f64,
     pub novelty: f64,
     pub depth: u32,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

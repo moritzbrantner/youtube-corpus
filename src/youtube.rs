@@ -265,7 +265,7 @@ pub async fn enrich_video_metadata(
     let entry: YtDlpEntryJson = serde_json::from_slice(&stdout)?;
     item.merge_yt_dlp_entry(&entry);
     item.metadata.yt_dlp_version = report.yt_dlp_version;
-    item.metadata.metadata_downloaded_at = Some(chrono::Utc::now().to_rfc3339());
+    item.metadata.metadata_downloaded_at = Some(jiff::Timestamp::now().to_string());
     item.metadata.metadata_source = Some("yt-dlp --dump-json".to_string());
     item.metadata.yt_dlp_args_redacted = report.args_redacted;
 

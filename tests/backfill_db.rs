@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Method, Request, StatusCode};
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -88,8 +88,8 @@ fn snapshot(items: &[VideoItem]) -> CollectionSnapshot {
     }
 }
 
-fn today() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 10, 25).unwrap()
+fn today() -> Date {
+    jiff::civil::date(2026, 10, 25)
 }
 
 async fn call(
