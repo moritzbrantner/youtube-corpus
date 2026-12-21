@@ -47,3 +47,4 @@ cargo test --test source_monitor_db -- --ignored
 cargo test --test process_workflow_db -- --ignored
 cargo test --test media_extracts_db -- --ignored
 cargo test --test corpus_stats_db -- --ignored
+cargo test --test transcript_triage_db -- --ignored

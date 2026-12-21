@@ -148,6 +148,92 @@ pub enum Command {
     /// Reports storage per artifact, findings per video and SponsorBlock savings, normalised
     /// by video length (#200). Read-only unless `--sponsorblock` fetches snapshots.
     Stats(StatsArgs),
+    /// Reversible classical transcript triage: normalized indexing views, duplicate grouping,
+    /// SponsorBlock masks and BM25 passage selection, never modifying originals (#193).
+    Triage(TriageArgs),
+}
+
+#[derive(Debug, Parser)]
+#[command(args_override_self = true)]
+pub struct TriageArgs {
+    #[command(subcommand)]
+    pub command: TriageCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TriageCommand {
+    /// Selects candidate passages for a query from the indexed corpus (JSON on stdout).
+    Select(TriageSelectArgs),
+    /// Compares baseline, normalization+dedup and +SponsorBlock masks on a caption fixture.
+    Bench(TriageBenchArgs),
+}
+
+#[derive(Debug, Clone, Parser)]
+pub struct TriageFilterArgs {
+    /// Do not apply SponsorBlock masks even when snapshots are stored.
+    #[arg(long)]
+    pub no_masks: bool,
+    /// Verified shingle Jaccard at or above which segments are near duplicates.
+    #[arg(long, default_value_t = crate::transcript_triage::TriageConfig::default().near_duplicate_jaccard)]
+    pub near_duplicate_jaccard: f32,
+    /// Segments with fewer word tokens are never grouped.
+    #[arg(long, default_value_t = crate::transcript_triage::TriageConfig::default().min_group_tokens)]
+    pub min_group_tokens: usize,
+}
+
+impl TriageFilterArgs {
+    pub fn config(&self) -> crate::transcript_triage::TriageConfig {
+        crate::transcript_triage::TriageConfig {
+            use_masks: !self.no_masks,
+            near_duplicate_jaccard: self.near_duplicate_jaccard,
+            min_group_tokens: self.min_group_tokens,
+            ..crate::transcript_triage::TriageConfig::default()
+        }
+    }
+}
+
+#[derive(Debug, Parser)]
+#[command(args_override_self = true)]
+pub struct TriageSelectArgs {
+    #[arg(long)]
+    pub query: String,
+    /// Corpus slug or id to restrict to.
+    #[arg(long)]
+    pub corpus: Option<String>,
+    /// Video id to restrict to (repeatable).
+    #[arg(long = "video")]
+    pub videos: Vec<Uuid>,
+    #[arg(long, default_value_t = 10)]
+    pub limit: usize,
+    /// Also rank repeated and masked segments.
+    #[arg(long)]
+    pub include_deprioritized: bool,
+    /// Boost passages with argumentative phrase signals (signals are always reported).
+    #[arg(long)]
+    pub argument_signals: bool,
+    /// Rebuild cached views and fingerprints for already indexed videos.
+    #[arg(long)]
+    pub recompute: bool,
+    /// Apply pending migrations first.
+    #[arg(long)]
+    pub migrate: bool,
+    #[command(flatten)]
+    pub filter: TriageFilterArgs,
+}
+
+#[derive(Debug, Parser)]
+#[command(args_override_self = true)]
+pub struct TriageBenchArgs {
+    /// Caption fixture (see tests/fixtures/triage/).
+    #[arg(
+        long,
+        default_value = "tests/fixtures/triage/multilingual-captions.json"
+    )]
+    pub fixture: PathBuf,
+    #[arg(long, default_value_t = 3)]
+    pub top_k: usize,
+    #[command(flatten)]
+    pub filter: TriageFilterArgs,
 }
 
 #[derive(Debug, Parser)]

@@ -1,0 +1,275 @@
+{
+  "description": "Hand-written en/de/es caption fixture for transcript triage (#193): rolling automatic captions, German negation, short meaningful utterances, overlapping manual segments, repeated channel intros, separate channels making similar arguments, sponsor segments and a partial mask overlap. Relevant passages are marked by substring.",
+  "videos": [
+    {
+      "videoId": "en-econ-1",
+      "channelId": "econ-en",
+      "language": "en",
+      "sourceKind": "caption_auto",
+      "cues": [
+        { "start": 0.0, "end": 2.0, "text": "welcome back to the channel everyone" },
+        { "start": 2.0, "end": 2.01, "text": "welcome back to the channel everyone" },
+        {
+          "start": 2.01,
+          "end": 4.0,
+          "text": "welcome back to the channel everyone don't forget to subscribe and hit the bell"
+        },
+        { "start": 4.0, "end": 4.01, "text": "don't forget to subscribe and hit the bell" },
+        { "start": 7.0, "end": 9.0, "text": "this video is sponsored by a vpn company" },
+        { "start": 9.0, "end": 9.01, "text": "this video is sponsored by a vpn company" },
+        {
+          "start": 9.01,
+          "end": 11.0,
+          "text": "this video is sponsored by a vpn company use my code for ten percent off"
+        },
+        { "start": 11.0, "end": 11.01, "text": "use my code for ten percent off" },
+        { "start": 14.0, "end": 16.0, "text": "tariffs are paid by domestic importers" },
+        { "start": 16.0, "end": 16.01, "text": "tariffs are paid by domestic importers" },
+        {
+          "start": 16.01,
+          "end": 18.0,
+          "text": "tariffs are paid by domestic importers not by foreign countries"
+        },
+        { "start": 18.0, "end": 18.01, "text": "not by foreign countries" },
+        {
+          "start": 18.01,
+          "end": 20.0,
+          "text": "not by foreign countries because the importer pays the duty at the border"
+        },
+        { "start": 20.0, "end": 20.01, "text": "because the importer pays the duty at the border" },
+        { "start": 23.0, "end": 24.0, "text": "&gt;&gt; No." },
+        { "start": 27.0, "end": 29.0, "text": "[Music]" }
+      ],
+      "sponsorblock": [
+        { "category": "intro", "start": 0.0, "end": 4.5 },
+        { "category": "sponsor", "start": 7.0, "end": 11.5 }
+      ]
+    },
+    {
+      "videoId": "en-econ-2",
+      "channelId": "econ-en",
+      "language": "en",
+      "sourceKind": "caption_auto",
+      "cues": [
+        { "start": 0.0, "end": 2.0, "text": "welcome back to the channel everyone" },
+        { "start": 2.0, "end": 2.01, "text": "welcome back to the channel everyone" },
+        {
+          "start": 2.01,
+          "end": 4.0,
+          "text": "welcome back to the channel everyone don't forget to subscribe and hit the bell"
+        },
+        { "start": 4.0, "end": 4.01, "text": "don't forget to subscribe and hit the bell" },
+        { "start": 7.0, "end": 9.0, "text": "the minimum wage increase did not reduce employment" },
+        {
+          "start": 9.0,
+          "end": 9.01,
+          "text": "the minimum wage increase did not reduce employment"
+        },
+        {
+          "start": 9.01,
+          "end": 11.0,
+          "text": "the minimum wage increase did not reduce employment in the study region"
+        },
+        { "start": 11.0, "end": 11.01, "text": "in the study region" }
+      ]
+    },
+    {
+      "videoId": "en-news-1",
+      "channelId": "news-en",
+      "language": "en",
+      "sourceKind": "caption_manual",
+      "cues": [
+        { "start": 0.0, "end": 4.0, "text": "Good evening. Here is tonight's economic report." },
+        {
+          "start": 4.0,
+          "end": 9.0,
+          "text": "Tariffs are paid by domestic importers, not by foreign countries."
+        },
+        {
+          "start": 9.0,
+          "end": 14.0,
+          "text": "Economists say tariffs are ultimately paid by consumers through higher prices."
+        },
+        { "start": 14.0, "end": 15.0, "text": "No." }
+      ]
+    },
+    {
+      "videoId": "de-wirtschaft-1",
+      "channelId": "wirtschaft-de",
+      "language": "de",
+      "sourceKind": "caption_manual",
+      "cues": [
+        {
+          "start": 0.0,
+          "end": 5.0,
+          "text": "Hallo und herzlich willkommen zu einer neuen Folge, abonniert gerne den Kanal!"
+        },
+        {
+          "start": 5.0,
+          "end": 12.0,
+          "text": "Dieses Video wird unterstützt von einer Bank, mit meinem Code bekommt ihr zehn Prozent."
+        },
+        {
+          "start": 12.0,
+          "end": 18.0,
+          "text": "Die Inflation ist nicht gesunken, weil die Energiepreise weiter steigen."
+        },
+        { "start": 17.0, "end": 21.0, "text": "Nein." },
+        { "start": 20.5, "end": 25.0, "text": "Das stimmt so nicht." },
+        {
+          "start": 25.0,
+          "end": 31.0,
+          "text": "Wenn die Zentralbank die Zinsen erhöht, sinkt laut Studie die Nachfrage."
+        }
+      ],
+      "sponsorblock": [
+        { "category": "sponsor", "start": 5.0, "end": 12.0 },
+        { "category": "selfpromo", "start": 29.0, "end": 31.0 }
+      ]
+    },
+    {
+      "videoId": "de-wirtschaft-2",
+      "channelId": "wirtschaft-de",
+      "language": "de",
+      "sourceKind": "caption_auto",
+      "cues": [
+        { "start": 0.0, "end": 2.0, "text": "hallo und herzlich willkommen zu einer neuen folge" },
+        { "start": 2.0, "end": 2.01, "text": "hallo und herzlich willkommen zu einer neuen folge" },
+        {
+          "start": 2.01,
+          "end": 4.0,
+          "text": "hallo und herzlich willkommen zu einer neuen folge abonniert gerne den kanal"
+        },
+        { "start": 4.0, "end": 4.01, "text": "abonniert gerne den kanal" },
+        { "start": 7.0, "end": 9.0, "text": "die mietpreisbremse hat die mieten nicht gesenkt" },
+        { "start": 9.0, "end": 9.01, "text": "die mietpreisbremse hat die mieten nicht gesenkt" },
+        {
+          "start": 9.01,
+          "end": 11.0,
+          "text": "die mietpreisbremse hat die mieten nicht gesenkt laut einer studie aus berlin"
+        },
+        { "start": 11.0, "end": 11.01, "text": "laut einer studie aus berlin" }
+      ]
+    },
+    {
+      "videoId": "es-politica-1",
+      "channelId": "politica-es",
+      "language": "es",
+      "sourceKind": "caption_manual",
+      "cues": [
+        {
+          "start": 0.0,
+          "end": 5.0,
+          "text": "Hola a todos, bienvenidos de nuevo al canal, no olvides suscribirte."
+        },
+        {
+          "start": 5.0,
+          "end": 11.0,
+          "text": "El salario mínimo no destruyó empleo según el estudio de la universidad."
+        },
+        { "start": 11.0, "end": 12.0, "text": "¿Por qué?" },
+        {
+          "start": 12.0,
+          "end": 18.0,
+          "text": "Porque las empresas subieron los precios en lugar de despedir."
+        },
+        {
+          "start": 18.0,
+          "end": 24.0,
+          "text": "Este video está patrocinado por una aplicación de idiomas."
+        }
+      ],
+      "sponsorblock": [{ "category": "sponsor", "start": 18.0, "end": 24.0 }]
+    },
+    {
+      "videoId": "es-politica-2",
+      "channelId": "politica-es",
+      "language": "es",
+      "sourceKind": "caption_manual",
+      "cues": [
+        {
+          "start": 0.0,
+          "end": 5.0,
+          "text": "Hola a todos, bienvenidos de nuevo al canal, no olvides suscribirte."
+        },
+        {
+          "start": 5.0,
+          "end": 11.0,
+          "text": "Sin embargo, los precios subieron porque la demanda aumentó."
+        },
+        { "start": 11.0, "end": 12.0, "text": "Sí." }
+      ]
+    },
+    {
+      "videoId": "es-economia-1",
+      "channelId": "economia-es",
+      "language": "es",
+      "sourceKind": "caption_manual",
+      "cues": [
+        {
+          "start": 0.0,
+          "end": 6.0,
+          "text": "Según los datos, el salario mínimo no redujo el empleo en la región."
+        },
+        {
+          "start": 6.0,
+          "end": 12.0,
+          "text": "Hola a todos, bienvenidos de nuevo al canal, no olvides suscribirte."
+        }
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "id": "en-tariffs",
+      "query": "who pays tariffs domestic importers",
+      "relevant": [
+        { "videoId": "en-econ-1", "contains": "paid by domestic importers" },
+        { "videoId": "en-news-1", "contains": "Tariffs are paid by domestic importers" }
+      ]
+    },
+    {
+      "id": "en-consumers",
+      "query": "tariffs paid by consumers higher prices",
+      "relevant": [{ "videoId": "en-news-1", "contains": "ultimately paid by consumers" }]
+    },
+    {
+      "id": "en-minimum-wage",
+      "query": "minimum wage employment",
+      "relevant": [{ "videoId": "en-econ-2", "contains": "did not reduce employment" }]
+    },
+    {
+      "id": "de-inflation",
+      "query": "Inflation nicht gesunken Energiepreise",
+      "relevant": [{ "videoId": "de-wirtschaft-1", "contains": "nicht gesunken" }]
+    },
+    {
+      "id": "de-negation",
+      "query": "stimmt nicht",
+      "relevant": [{ "videoId": "de-wirtschaft-1", "contains": "stimmt so nicht" }]
+    },
+    {
+      "id": "de-interest",
+      "query": "Zentralbank Zinsen Nachfrage",
+      "relevant": [{ "videoId": "de-wirtschaft-1", "contains": "Zinsen erhöht" }]
+    },
+    {
+      "id": "de-rent",
+      "query": "Mietpreisbremse Mieten gesenkt",
+      "relevant": [{ "videoId": "de-wirtschaft-2", "contains": "mietpreisbremse" }]
+    },
+    {
+      "id": "es-minimum-wage",
+      "query": "salario mínimo empleo",
+      "relevant": [
+        { "videoId": "es-politica-1", "contains": "no destruyó empleo" },
+        { "videoId": "es-economia-1", "contains": "no redujo el empleo" }
+      ]
+    },
+    {
+      "id": "es-prices",
+      "query": "precios subieron demanda",
+      "relevant": [{ "videoId": "es-politica-2", "contains": "la demanda aumentó" }]
+    }
+  ]
+}
