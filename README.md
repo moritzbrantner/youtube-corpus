@@ -637,6 +637,39 @@ cargo run -- search-index compare --mode fts --query "free will" --tantivy-index
 cargo run -- serve --tantivy-index-dir use-case-output/tantivy-index  # /api/search uses the pilot
 ```
 
+### Classical transcript triage (#193)
+
+`triage` prepares cheap, inspectable candidate passages before any linguistic
+model or LLM runs. It **never modifies stored segments**: it builds a normalized
+indexing view per segment (NFKC, `>>`/`♪`/`[Music]`/HTML entities removed,
+whitespace collapsed) with a byte map back to the original text. It groups
+exact and near-duplicate segments (token-shingle MinHash, verified by
+`text-lexical` shingle Jaccard) and applies stored SponsorBlock masks. Then it
+ranks the remaining candidates with `text-lexical` BM25. Repeats are
+deprioritized only within one channel (rolling overlap, recurring intros).
+Repeats across channels stay candidates as independent evidence. Segments under
+6 word tokens (answers such as "Nein.", short questions) are never grouped, and
+stop words are never stripped. Phrase signals (`because`, `weil`, `porque`, …)
+are reported as rule matches, never as claims.
+
+Views and fingerprints are cached per stream in `transcript_triage_views`. Each
+cache entry is keyed by the source content, the stream's producer identity
+(including the processing revision) and the view configuration, so a
+re-transcribed or re-segmented stream is rebuilt on the next run. Use
+`--recompute` to rebuild already indexed videos explicitly.
+
+```bash
+cargo run -- triage select --query "tariffs importers" --corpus my-corpus --argument-signals
+cargo run -- triage select --query "Inflation nicht gesunken" --include-deprioritized --no-masks
+cargo run -- triage select --query "..." --video <uuid> --recompute   # reprocess cached views
+# Offline benchmark: baseline vs normalization+dedup vs +SponsorBlock masks
+cargo run --release -- triage bench --fixture tests/fixtures/triage/multilingual-captions.json --top-k 3
+```
+
+The bench reports wall time, throughput, indexed tokens, token reduction
+against the baseline, recall@k and the false exclusions of manually marked
+relevant passages, plus the process's peak RSS. It sets no pass thresholds.
+
 ## Downstream Exports
 
 `export` writes a deterministic, versioned export of the corpus for downstream

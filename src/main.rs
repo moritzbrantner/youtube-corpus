@@ -181,6 +181,45 @@ async fn run_command(
             }
         }
         Command::Span(args) => run_span(args, database_url).await?,
+        Command::Triage(args) => match args.command {
+            youtube_corpus::cli::TriageCommand::Select(args) => {
+                let config = AppConfig::from_env_and_cli(database_url)?;
+                let pool = youtube_corpus::db::connect(&config.database_url).await?;
+                if args.migrate {
+                    youtube_corpus::db::migrate(&pool).await?;
+                }
+                let corpus_id = match &args.corpus {
+                    Some(corpus) => Some(resolve_corpus(&pool, corpus).await?),
+                    None => None,
+                };
+                let request = youtube_corpus::transcript_triage_store::TriageSelectRequest {
+                    query: args.query,
+                    video_ids: (!args.videos.is_empty()).then_some(args.videos),
+                    corpus_id,
+                    config: args.filter.config(),
+                    select: youtube_corpus::transcript_triage::SelectOptions {
+                        limit: args.limit,
+                        include_deprioritized: args.include_deprioritized,
+                        boost_argument_signals: args.argument_signals,
+                    },
+                    recompute: args.recompute,
+                };
+                let report =
+                    youtube_corpus::transcript_triage_store::select_from_corpus(&pool, &request)
+                        .await
+                        .context("triage select failed")?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            youtube_corpus::cli::TriageCommand::Bench(args) => {
+                let report = youtube_corpus::transcript_triage_bench::run_triage_bench(
+                    &args.fixture,
+                    args.top_k,
+                    &args.filter.config(),
+                )
+                .context("triage bench failed")?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+        },
         Command::Reembed(args) => {
             let config = AppConfig::from_env_and_cli(database_url)?;
             let pool = youtube_corpus::db::connect(&config.database_url).await?;
