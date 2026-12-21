@@ -1,13 +1,4 @@
-import type {
-  AddSourceKind,
-  CorpusStatus,
-  DownloadedFile,
-  IngestReport,
-  IngestRunStatus,
-  SearchMode,
-  SearchResult,
-  SourceKind,
-} from "../../api";
+import type { CorpusStatus, SearchMode, SearchResult, SourceKind } from "../../api";
 
 export const modeOptions: Array<{ value: SearchMode; label: string }> = [
   { value: "hybrid", label: "Hybrid" },
@@ -20,12 +11,6 @@ export const sourceOptions: Array<{ value: SourceKind | "all"; label: string }> 
   { value: "caption_manual", label: "Manual captions" },
   { value: "caption_auto", label: "Auto captions" },
   { value: "asr", label: "ASR" },
-];
-
-export const addSourceKindOptions: Array<{ value: AddSourceKind; label: string }> = [
-  { value: "video", label: "Video" },
-  { value: "channel", label: "Channel" },
-  { value: "playlist", label: "Playlist" },
 ];
 
 export interface ResultGroup {
@@ -91,54 +76,6 @@ export function optionalInteger(value: string) {
   return parsed === null ? null : Math.floor(parsed);
 }
 
-export function splitList(value: string) {
-  return value
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-export function splitLines(value: string) {
-  return value
-    .split(/\n/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-export function addSourceKindLabel(value: AddSourceKind) {
-  return addSourceKindOptions.find((option) => option.value === value)?.label ?? value;
-}
-
-export function isIngestReport(value: unknown): value is IngestReport {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-  const candidate = value as Partial<IngestReport>;
-  return (
-    typeof candidate.workflow === "string" &&
-    typeof candidate.runId === "string" &&
-    typeof candidate.videosSeen === "number" &&
-    typeof candidate.videosIndexed === "number" &&
-    typeof candidate.segmentsIndexed === "number" &&
-    Array.isArray(candidate.items)
-  );
-}
-
-export function ingestReportFromRun(run: IngestRunStatus | null) {
-  if (run?.job?.ingest) {
-    return run.job.ingest;
-  }
-  return run && isIngestReport(run.report) ? run.report : null;
-}
-
-export function ingestRunMessage(run: IngestRunStatus | null) {
-  if (run?.job?.failure?.message) {
-    return run.job.failure.message;
-  }
-  const message = run?.report.message;
-  return typeof message === "string" ? message : null;
-}
-
 export function compactFilterLabel(label: string, value: string) {
   const trimmed = value.trim();
   return trimmed === "" ? null : `${label}: ${trimmed}`;
@@ -157,42 +94,6 @@ export function compactRangeFilterLabel(label: string, minValue: string, maxValu
     return `${label}: <= ${max}`;
   }
   return null;
-}
-
-export function statusBadgeVariant(status: string) {
-  if (status === "indexed" || status === "completed" || status === "succeeded") {
-    return "default" as const;
-  }
-  if (status === "failed") {
-    return "destructive" as const;
-  }
-  return "secondary" as const;
-}
-
-export function formatDuration(seconds: number | null) {
-  if (seconds === null) {
-    return "Unknown duration";
-  }
-  return formatTimestamp(seconds) ?? "Unknown duration";
-}
-
-export function formatDate(value: string | null) {
-  if (!value) {
-    return "Unknown date";
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return date.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-}
-
-export function videoTitle(file: DownloadedFile) {
-  return file.title ?? file.youtubeId ?? file.sourceUrl;
 }
 
 export function groupResultsByVideo(results: SearchResult[]) {

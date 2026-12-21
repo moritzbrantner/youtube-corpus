@@ -118,6 +118,10 @@ pub struct CorpusVideoSummary {
     pub transcript_streams: u64,
     pub transcript_segments: u64,
     pub transcript_source_kinds: Vec<String>,
+    /// Local media file recorded for the video; `None` when no media was downloaded.
+    pub local_video_path: Option<String>,
+    /// Transcript streams parsed from a downloaded caption or transcript file.
+    pub transcript_files: u64,
     pub processing_revision: Option<u64>,
     pub last_retrieved_at: Option<Timestamp>,
     pub updated_at: Timestamp,
@@ -486,8 +490,11 @@ pub async fn list_corpus_videos(
          SELECT v.id, v.youtube_id, v.source_url, v.title, v.channel, v.channel_id,
                 v.channel_url, v.thumbnail_url,
                 v.duration_seconds, v.upload_date, v.updated_at, v.categories, v.tags,
+                v.local_video_path,
                 count(DISTINCT st.id)::bigint AS transcript_streams,
                 count(DISTINCT ts.id)::bigint AS transcript_segments,
+                count(DISTINCT st.id) FILTER (WHERE st.source_path IS NOT NULL)::bigint
+                  AS transcript_files,
                 coalesce(
                   jsonb_agg(DISTINCT st.source_kind) FILTER (WHERE st.source_kind IS NOT NULL),
                   '[]'::jsonb
@@ -521,7 +528,7 @@ pub async fn list_corpus_videos(
          LEFT JOIN transcript_segments ts ON ts.stream_id = st.id
          GROUP BY v.id, v.youtube_id, v.source_url, v.title, v.channel, v.channel_id,
                   v.channel_url, v.thumbnail_url, v.duration_seconds, v.upload_date,
-                  v.updated_at, v.categories, v.tags
+                  v.updated_at, v.categories, v.tags, v.local_video_path
          ORDER BY v.updated_at DESC, v.source_url
          LIMIT $2",
     )
@@ -552,6 +559,8 @@ pub async fn list_corpus_videos(
                 transcript_streams: row_count(&row, "transcript_streams")?,
                 transcript_segments: row_count(&row, "transcript_segments")?,
                 transcript_source_kinds: source_kinds.0,
+                local_video_path: row.try_get("local_video_path")?,
+                transcript_files: row_count(&row, "transcript_files")?,
                 processing_revision: processing_revision.map(|value| value as u64),
                 last_retrieved_at: crate::db_time::get_ts(&row, "last_retrieved_at")?,
                 updated_at: crate::db_time::get_ts(&row, "updated_at")?,

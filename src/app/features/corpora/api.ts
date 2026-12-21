@@ -179,6 +179,10 @@ export type CorpusVideo = {
   transcriptStreams: number;
   transcriptSegments: number;
   transcriptSourceKinds: string[];
+  /** Local media file recorded for the video; null when no media was downloaded. */
+  localVideoPath: string | null;
+  /** Transcript streams parsed from a downloaded caption or transcript file. */
+  transcriptFiles: number;
   processingRevision: number | null;
   lastRetrievedAt: string | null;
   updatedAt: string;
