@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   Badge,
   Button,
+  CopyButton,
   ErrorState,
   LoadingState,
   NativeSelect,
@@ -336,7 +337,40 @@ export function VideoOverview({ corpusId, video, labels, quality }: CorpusVideoR
             : "No provenance yet"}
         </span>
       </div>
+
+      <LocalFiles video={video} />
     </>
+  );
+}
+
+/** Downloaded media and transcript files of one video (formerly the Downloaded files page). */
+function LocalFiles({ video }: { video: CorpusVideo }) {
+  return (
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground"
+      aria-label={`Local files of ${video.title ?? video.sourceUrl}`}
+    >
+      <Badge variant={video.localVideoPath ? "default" : "outline"}>
+        {video.localVideoPath ? "media file" : "no media file"}
+      </Badge>
+      <Badge variant="outline">
+        {video.transcriptFiles} transcript {video.transcriptFiles === 1 ? "file" : "files"}
+      </Badge>
+      {video.localVideoPath ? (
+        <>
+          <span className="min-w-0 truncate" title={video.localVideoPath}>
+            {video.localVideoPath}
+          </span>
+          <CopyButton
+            value={video.localVideoPath}
+            variant="outline"
+            size="sm"
+            idleLabel="Copy path"
+            copiedLabel="Copied"
+          />
+        </>
+      ) : null}
+    </div>
   );
 }
 

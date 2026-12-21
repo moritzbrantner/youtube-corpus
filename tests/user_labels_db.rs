@@ -33,7 +33,9 @@
 //!     discovered items contain the video (Atlas 1.1: source relationships remain visible);
 //!   - `addedDirectly: bool` — the video was added to the corpus directly;
 //!   - `youtubeCategories: [string]`, `youtubeTags: [string]` — the YouTube-supplied
-//!     categories/tags, kept separate from user labels (Atlas 1.3, 1.4).
+//!     categories/tags, kept separate from user labels (Atlas 1.3, 1.4);
+//!   - `localVideoPath: string | null`, `transcriptFiles: number` — downloaded media and
+//!     transcript files of the video (#161, formerly the Downloaded files page).
 //! * `GET /api/corpora/{corpus}/videos?labelId={label}` narrows the catalog to videos carrying
 //!   that label (Atlas 3.3). A filter on an unknown label is a `404`; a known label without
 //!   matches yields an empty list.
@@ -202,14 +204,21 @@ impl Fixture {
         // Downloaded/derived evidence for the shared video.
         let stream = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO transcript_streams (id, video_id, source_kind, language, status, full_text)
-             VALUES ($1, $2, 'caption_manual', 'en', 'completed', 'grace perfects nature')",
+            "INSERT INTO transcript_streams
+               (id, video_id, source_kind, language, status, full_text, source_path)
+             VALUES ($1, $2, 'caption_manual', 'en', 'completed', 'grace perfects nature',
+                     'captions/shared.en.vtt')",
         )
         .bind(stream)
         .bind(shared)
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::query("UPDATE videos SET local_video_path = 'media/shared.mp4' WHERE id = $1")
+            .bind(shared)
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query(
             "INSERT INTO transcript_segments
                (id, video_id, stream_id, segment_index, start_seconds, end_seconds, text, language)
@@ -472,6 +481,9 @@ async fn shared_and_direct_videos_appear_once_with_their_memberships() {
         sorted(vec![fx.youtube_tag.clone(), "lecture".to_string()])
     );
     assert!(label_names(&shared).is_empty(), "{shared}");
+    // Downloaded-file visibility moved here from the retired Downloaded files page (#161).
+    assert_eq!(shared["localVideoPath"], "media/shared.mp4", "{shared}");
+    assert_eq!(shared["transcriptFiles"], 1, "{shared}");
 
     let channel_only = find(&videos, fx.channel_only);
     assert_eq!(source_ids(&channel_only), vec![fx.channel.to_string()]);
@@ -480,6 +492,8 @@ async fn shared_and_direct_videos_appear_once_with_their_memberships() {
     let direct = find(&videos, fx.direct);
     assert!(source_ids(&direct).is_empty(), "{direct}");
     assert_eq!(direct["addedDirectly"], true, "{direct}");
+    assert!(direct["localVideoPath"].is_null(), "{direct}");
+    assert_eq!(direct["transcriptFiles"], 0, "{direct}");
     assert_eq!(strings(&direct, "youtubeTags"), vec!["talk"]);
 
     let sources = fx.sources().await;

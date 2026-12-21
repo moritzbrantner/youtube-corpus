@@ -162,12 +162,6 @@ export interface DownloadedFile {
   updatedAt: string;
 }
 
-export interface DownloadedFilesInput {
-  downloadedOnly?: boolean;
-  parsedOnly?: boolean;
-  limit?: number;
-}
-
 export interface DatabaseStatus {
   configured: boolean;
   databaseUrl: string | null;
@@ -409,10 +403,6 @@ export function searchTranscripts(input: SearchTranscriptsInput) {
 
 export function getTranscriptContext(input: TranscriptContextInput) {
   return jsonPost<TranscriptContextReport>("/api/transcript-context", input);
-}
-
-export function getDownloadedFiles(input: DownloadedFilesInput) {
-  return apiFetch<DownloadedFile[]>(`/api/downloaded-files${queryString(input)}`);
 }
 
 export function listIngestRuns(input: { limit?: number } = {}) {
