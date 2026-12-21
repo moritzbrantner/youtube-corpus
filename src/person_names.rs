@@ -134,7 +134,7 @@ pub fn configuration() -> Value {
         "otherSpokenMentions": "never used",
         "conflictingNames": "unresolved",
         "nameSupportedForSeveralPeople": "unresolved",
-        "ownerApprovedThresholds": false,
+        "ownerApprovedThresholds": true,
     })
 }
 
@@ -1353,6 +1353,23 @@ mod tests {
     fn intro(text: &str, name: &str) -> Option<Introduction> {
         let start = text.find(name).unwrap();
         introduction(text, start, start + name.len())
+    }
+
+    #[test]
+    fn name_tag_thresholds_are_owner_approved() {
+        // Approved as is on 2026-10-25 (#65, #136): at most 6 words after the name,
+        // at least 50% time overlap and a single visible face.
+        let settings = configuration();
+        assert_eq!(settings["ownerApprovedThresholds"], true);
+        assert_eq!(settings["minFaceOverlapOfTag"], 0.5);
+        assert!(settings["nameTagShape"]
+            .as_str()
+            .unwrap()
+            .contains("at most 6 further words"));
+        assert!(settings["visibleFaces"]
+            .as_str()
+            .unwrap()
+            .starts_with("exactly one"));
     }
 
     #[test]
