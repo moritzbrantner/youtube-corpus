@@ -201,55 +201,56 @@ async fn list_videos_with_pool(
     limit: Option<i64>,
     source_url: Option<&str>,
 ) -> anyhow::Result<Vec<VideoStatus>> {
+    // The page is chosen first; transcripts and sources are only counted for its videos.
     let rows = sqlx::query(
-        "SELECT v.id, v.youtube_id, v.source_url, v.title, v.local_video_path,
+        "WITH page AS (
+           SELECT v.* FROM videos v
+           WHERE ($1::boolean = false OR v.local_video_path IS NOT NULL)
+             AND (
+               $2::boolean = false
+               OR EXISTS (
+                 SELECT 1 FROM transcript_segments parsed
+                 WHERE parsed.video_id = v.id
+               )
+             )
+             AND ($4::text IS NULL OR v.source_url = $4)
+           ORDER BY v.updated_at DESC, v.source_url
+           LIMIT $3
+         )
+         SELECT v.id, v.youtube_id, v.source_url, v.title, v.local_video_path,
                 v.duration_seconds, v.upload_date, v.created_at, v.updated_at,
                 v.description, v.channel, v.channel_id, v.channel_url,
                 v.uploader, v.uploader_id, v.uploader_url, v.thumbnail_url,
                 v.duration_string, v.timestamp, v.release_timestamp, v.view_count,
                 v.like_count, v.comment_count, v.live_status, v.availability,
                 v.age_limit, v.categories, v.tags, v.metadata,
-                count(DISTINCT st.id)::bigint AS transcript_streams,
-                count(DISTINCT ts.id)::bigint AS transcript_segments,
-                count(DISTINCT st.id) FILTER (WHERE st.source_path IS NOT NULL)::bigint
-                  AS transcript_files,
-                coalesce(
-                  jsonb_agg(DISTINCT st.source_kind) FILTER (WHERE st.source_kind IS NOT NULL),
-                  '[]'::jsonb
-                ) AS transcript_source_kinds,
-                coalesce(
-                  jsonb_agg(DISTINCT s.name) FILTER (WHERE s.name IS NOT NULL),
-                  '[]'::jsonb
-                ) AS subscription_names,
-                coalesce(
-                  jsonb_agg(DISTINCT s.source_url) FILTER (WHERE s.source_url IS NOT NULL),
-                  '[]'::jsonb
-                ) AS subscription_source_urls
-         FROM videos v
-         LEFT JOIN transcript_streams st ON st.video_id = v.id
-         LEFT JOIN transcript_segments ts ON ts.stream_id = st.id
-         LEFT JOIN corpus_subscription_items i
-           ON i.source_url = v.source_url
-           OR (v.youtube_id IS NOT NULL AND i.youtube_id = v.youtube_id)
-         LEFT JOIN corpus_subscriptions s ON s.id = i.subscription_id
-         WHERE ($1::boolean = false OR v.local_video_path IS NOT NULL)
-           AND (
-             $2::boolean = false
-             OR EXISTS (
-               SELECT 1 FROM transcript_segments parsed
-               WHERE parsed.video_id = v.id
-             )
-           )
-           AND ($4::text IS NULL OR v.source_url = $4)
-         GROUP BY v.id, v.youtube_id, v.source_url, v.title, v.local_video_path,
-                  v.duration_seconds, v.upload_date, v.created_at, v.updated_at,
-                  v.description, v.channel, v.channel_id, v.channel_url,
-                  v.uploader, v.uploader_id, v.uploader_url, v.thumbnail_url,
-                  v.duration_string, v.timestamp, v.release_timestamp, v.view_count,
-                  v.like_count, v.comment_count, v.live_status, v.availability,
-                  v.age_limit, v.categories, v.tags, v.metadata
-         ORDER BY v.updated_at DESC, v.source_url
-         LIMIT $3",
+                streams.transcript_streams, streams.transcript_segments,
+                streams.transcript_files, streams.transcript_source_kinds,
+                sources.subscription_names, sources.subscription_source_urls
+         FROM page v
+         CROSS JOIN LATERAL (
+           SELECT count(*)::bigint AS transcript_streams,
+                  coalesce(sum((
+                    SELECT count(*) FROM transcript_segments ts WHERE ts.stream_id = st.id
+                  )), 0)::bigint AS transcript_segments,
+                  count(st.source_path)::bigint AS transcript_files,
+                  coalesce(jsonb_agg(DISTINCT st.source_kind), '[]'::jsonb)
+                    AS transcript_source_kinds
+           FROM transcript_streams st
+           WHERE st.video_id = v.id
+         ) streams
+         CROSS JOIN LATERAL (
+           SELECT coalesce(
+                    jsonb_agg(DISTINCT s.name) FILTER (WHERE s.name IS NOT NULL), '[]'::jsonb
+                  ) AS subscription_names,
+                  coalesce(jsonb_agg(DISTINCT s.source_url), '[]'::jsonb)
+                    AS subscription_source_urls
+           FROM corpus_subscription_items i
+           JOIN corpus_subscriptions s ON s.id = i.subscription_id
+           WHERE i.source_url = v.source_url
+              OR (v.youtube_id IS NOT NULL AND i.youtube_id = v.youtube_id)
+         ) sources
+         ORDER BY v.updated_at DESC, v.source_url",
     )
     .bind(downloaded_only)
     .bind(parsed_only)
