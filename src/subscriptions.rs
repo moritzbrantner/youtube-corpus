@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgExecutor, PgPool, Row};
 use uuid::Uuid;
 
 use crate::config::{CaptionConfig, CorpusSource, YtDlpConfig};
@@ -754,7 +754,7 @@ pub(crate) fn should_ingest_status(status: Option<&str>) -> bool {
 }
 
 pub(crate) async fn subscription_item_status(
-    pool: &PgPool,
+    db: impl PgExecutor<'_>,
     subscription_id: Uuid,
     item: &VideoItem,
 ) -> anyhow::Result<Option<String>> {
@@ -768,13 +768,13 @@ pub(crate) async fn subscription_item_status(
     .bind(subscription_id)
     .bind(&item.source_url)
     .bind(&item.youtube_id)
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?;
     Ok(status)
 }
 
 pub(crate) async fn upsert_subscription_item(
-    pool: &PgPool,
+    db: impl PgExecutor<'_>,
     subscription_id: Uuid,
     item: &VideoItem,
 ) -> anyhow::Result<()> {
@@ -814,13 +814,13 @@ pub(crate) async fn upsert_subscription_item(
     .bind(&item.metadata.categories)
     .bind(&item.metadata.tags)
     .bind(serde_json::to_value(&item.metadata)?)
-    .execute(pool)
+    .execute(db)
     .await?;
     Ok(())
 }
 
 pub(crate) async fn mark_subscription_item_status(
-    pool: &PgPool,
+    db: impl PgExecutor<'_>,
     subscription_id: Uuid,
     source_url: &str,
     status: &str,
@@ -833,7 +833,7 @@ pub(crate) async fn mark_subscription_item_status(
     .bind(subscription_id)
     .bind(source_url)
     .bind(status)
-    .execute(pool)
+    .execute(db)
     .await?;
     Ok(())
 }
@@ -854,7 +854,9 @@ pub(crate) async fn update_ingested_items(
         .bind(&item.status)
         .execute(pool)
         .await?;
-        settle_pending_elsewhere(pool, subscription_id, &item.source_url, &item.status).await?;
+        if item.status != "failed" {
+            settle_pending_elsewhere(pool, subscription_id, &item.source_url, &item.status).await?;
+        }
     }
     Ok(())
 }
@@ -902,6 +904,15 @@ pub async fn admit_item(
     subscription: &Subscription,
     item: &VideoItem,
 ) -> anyhow::Result<Admission> {
+    admit_item_on(&mut *pool.acquire().await?, subscription, item).await
+}
+
+/// [`admit_item`] on one connection, e.g. inside a transaction.
+pub(crate) async fn admit_item_on(
+    db: &mut PgConnection,
+    subscription: &Subscription,
+    item: &VideoItem,
+) -> anyhow::Result<Admission> {
     let processed = sqlx::query_scalar::<_, String>(
         "SELECT status FROM corpus_subscription_items
          WHERE subscription_id <> $1
@@ -913,7 +924,7 @@ pub async fn admit_item(
     .bind(subscription.id)
     .bind(&item.source_url)
     .bind(&item.youtube_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *db)
     .await?;
     if let Some(status) = processed {
         return Ok(Admission::AlreadyProcessed(status));
@@ -932,7 +943,7 @@ pub async fn admit_item(
     .bind(subscription.id)
     .bind(&item.source_url)
     .bind(&item.youtube_id)
-    .fetch_one(pool)
+    .fetch_one(&mut *db)
     .await?;
     Ok(if automatic_elsewhere {
         Admission::Process

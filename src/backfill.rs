@@ -20,14 +20,14 @@ use std::time::Duration;
 
 use jiff::{civil::Date, tz::TimeZone, Timestamp};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::config::YtDlpConfig;
 use crate::ingest::IngestReport;
 use crate::subscriptions::{
-    admit_item, get_subscription, item_from_row, mark_subscription_item_status,
+    admit_item, admit_item_on, get_subscription, item_from_row, mark_subscription_item_status,
     settle_pending_elsewhere, subscription_item_status, update_ingested_items,
     upsert_subscription_item, Admission, ProcessingPolicy, Subscription, AWAITING_REVIEW,
 };
@@ -287,18 +287,22 @@ async fn fail_discovery(pool: &PgPool, backfill_id: Uuid, message: &str) -> anyh
 
 /// Records a listed snapshot for a backfill, selects its scope and queues selected videos.
 /// Deterministic seam for tests: `discover_next` calls it with yt-dlp's listing.
+///
+/// The snapshot is recorded as a whole or not at all: an interrupted recording is listed again,
+/// possibly in a shifted order, and a cancel waits for the recording and then stops all of it.
 pub async fn record_snapshot(
     pool: &PgPool,
     backfill_id: Uuid,
     snapshot: CollectionSnapshot,
     today: Date,
 ) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
     let row = sqlx::query(
         "SELECT subscription_id, scope, recent_days, limit_count, state
-         FROM corpus_source_backfills WHERE id = $1",
+         FROM corpus_source_backfills WHERE id = $1 FOR UPDATE",
     )
     .bind(backfill_id)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await?;
     let subscription_id: Uuid = row.try_get("subscription_id")?;
     let scope = HistoryScope::from_row(
@@ -319,8 +323,8 @@ pub async fn record_snapshot(
         .collect();
     let selections = select_entries(scope, &items, today);
     for (index, (item, selection)) in items.iter().zip(selections).enumerate() {
-        let previous = subscription_item_status(pool, subscription_id, item).await?;
-        upsert_subscription_item(pool, subscription_id, item).await?;
+        let previous = subscription_item_status(&mut *tx, subscription_id, item).await?;
+        upsert_subscription_item(&mut *tx, subscription_id, item).await?;
         let selected = selection.is_ok() && !canceled;
         sqlx::query(
             "INSERT INTO corpus_backfill_items
@@ -338,14 +342,19 @@ pub async fn record_snapshot(
         .bind(publication_date(item).map(|date| date.strftime("%Y%m%d").to_string()))
         .bind(selection.is_ok())
         .bind(selection.err())
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
         if selected {
-            queue_history_item(pool, &subscription, item, previous.as_deref()).await?;
+            queue_history_item(&mut tx, &subscription, item, previous.as_deref()).await?;
         } else if matches!(previous.as_deref(), None | Some("discovered")) {
             // Known but unselected history: later new-upload checks must not pick it up.
-            mark_subscription_item_status(pool, subscription_id, &item.source_url, "not_selected")
-                .await?;
+            mark_subscription_item_status(
+                &mut *tx,
+                subscription_id,
+                &item.source_url,
+                "not_selected",
+            )
+            .await?;
         }
     }
 
@@ -368,15 +377,16 @@ pub async fn record_snapshot(
     .bind(discovered)
     .bind(reported)
     .bind(message)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     refresh_state(pool, backfill_id).await?;
     WORK_WAKE.notify_one();
     Ok(())
 }
 
 async fn queue_history_item(
-    pool: &PgPool,
+    db: &mut PgConnection,
     subscription: &Subscription,
     item: &VideoItem,
     previous: Option<&str>,
@@ -399,10 +409,11 @@ async fn queue_history_item(
         subscription.duration_min,
         subscription.duration_max,
     ) {
-        mark_subscription_item_status(pool, subscription.id, &item.source_url, "filtered").await?;
+        mark_subscription_item_status(&mut *db, subscription.id, &item.source_url, "filtered")
+            .await?;
         return Ok(());
     }
-    match admit_item(pool, subscription, item).await? {
+    match admit_item_on(db, subscription, item).await? {
         Admission::Process => {
             sqlx::query(
                 "UPDATE corpus_subscription_items
@@ -411,14 +422,14 @@ async fn queue_history_item(
             )
             .bind(subscription.id)
             .bind(&item.source_url)
-            .execute(pool)
+            .execute(db)
             .await?;
         }
         Admission::AlreadyProcessed(status) => {
-            mark_subscription_item_status(pool, subscription.id, &item.source_url, &status).await?;
+            mark_subscription_item_status(db, subscription.id, &item.source_url, &status).await?;
         }
         Admission::AwaitReview => {
-            mark_subscription_item_status(pool, subscription.id, &item.source_url, AWAITING_REVIEW)
+            mark_subscription_item_status(db, subscription.id, &item.source_url, AWAITING_REVIEW)
                 .await?;
         }
     }
@@ -503,12 +514,15 @@ pub struct DispatchOutcome {
 #[derive(Debug, Clone)]
 pub struct Dispatcher {
     next: WorkClass,
+    /// The last video's outcome could not be recorded, so its row still says `running`.
+    interrupted: bool,
 }
 
 impl Default for Dispatcher {
     fn default() -> Self {
         Self {
             next: WorkClass::New,
+            interrupted: false,
         }
     }
 }
@@ -519,10 +533,17 @@ impl Dispatcher {
         pool: &PgPool,
         processor: &dyn ItemProcessor,
     ) -> anyhow::Result<Option<DispatchOutcome>> {
+        if self.interrupted {
+            // Only one dispatcher runs, so whatever is still `running` is its own leftover.
+            recover_interrupted(pool).await?;
+            self.interrupted = false;
+        }
         for class in [self.next, self.next.other()] {
             if let Some((subscription_id, source_url)) = claim(pool, class).await? {
                 self.next = class.other();
+                self.interrupted = true;
                 let status = process_claimed(pool, processor, subscription_id, &source_url).await?;
+                self.interrupted = false;
                 return Ok(Some(DispatchOutcome {
                     class,
                     subscription_id,
@@ -659,14 +680,36 @@ async fn record_failure(
 }
 
 /// Returns work a stopped server left running to the queue, so it resumes rather than being
-/// lost or reported finished. Completed videos keep their status and are not redone.
+/// lost or reported finished. Completed videos keep their status and are not redone. A history
+/// video whose backfill was canceled while it ran is canceled instead: no backfill would claim
+/// it from the queue again.
 pub async fn recover_interrupted(pool: &PgPool) -> anyhow::Result<u64> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "WITH stopped AS (
+           UPDATE corpus_subscription_items i SET status = 'canceled', last_seen_at = now()
+           WHERE i.status = 'running' AND i.origin = 'history'
+             AND NOT EXISTS (
+               SELECT 1 FROM corpus_backfill_items bi
+               JOIN corpus_source_backfills b ON b.id = bi.backfill_id
+               WHERE bi.subscription_id = i.subscription_id AND bi.source_url = i.source_url
+                 AND bi.selected AND bi.outcome IS NULL AND b.state IN ('running', 'paused'))
+           RETURNING i.subscription_id, i.source_url)
+         UPDATE corpus_backfill_items bi SET outcome = 'canceled'
+         FROM stopped, corpus_source_backfills b
+         WHERE bi.subscription_id = stopped.subscription_id AND bi.source_url = stopped.source_url
+           AND bi.selected AND bi.outcome IS NULL
+           AND b.id = bi.backfill_id AND b.state = 'canceled'",
+    )
+    .execute(&mut *tx)
+    .await?;
     let result = sqlx::query(
         "UPDATE corpus_subscription_items SET status = 'queued', last_seen_at = now()
          WHERE status = 'running'",
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(result.rows_affected())
 }
 
@@ -762,12 +805,14 @@ pub async fn control_backfill(
     backfill_id: Uuid,
     action: BackfillAction,
 ) -> Result<BackfillProgress, BackfillControlError> {
+    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     let state = sqlx::query_scalar::<_, String>(
-        "SELECT state FROM corpus_source_backfills WHERE id = $1 AND subscription_id = $2",
+        "SELECT state FROM corpus_source_backfills WHERE id = $1 AND subscription_id = $2
+         FOR UPDATE",
     )
     .bind(backfill_id)
     .bind(subscription_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?
     .ok_or(BackfillControlError::NotFound)?;
@@ -786,7 +831,6 @@ pub async fn control_backfill(
             action: verb,
         });
     }
-    let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     sqlx::query(
         "UPDATE corpus_source_backfills
          SET state = $2, updated_at = now(),

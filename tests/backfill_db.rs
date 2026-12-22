@@ -218,6 +218,7 @@ async fn initial_history_backfill() {
         .unwrap();
     history_scopes_select_from_the_recorded_snapshot(&pool, &database_url).await;
     backfill_controls_fairness_review_and_recovery(&pool, &database_url).await;
+    queued_work_is_never_stranded(&pool, &database_url).await;
 }
 
 async fn history_scopes_select_from_the_recorded_snapshot(pool: &PgPool, database_url: &str) {
@@ -531,4 +532,104 @@ async fn backfill_controls_fairness_review_and_recovery(pool: &PgPool, database_
         (progress.awaiting_review, progress.state.as_str()),
         (2, "awaiting_review")
     );
+}
+
+/// Breaks the write that records a processing outcome, as a database outage would.
+struct OutageProcessor(PgPool);
+
+impl ItemProcessor for OutageProcessor {
+    fn process<'a>(
+        &'a self,
+        _subscription: &'a Subscription,
+        _item: VideoItem,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<IngestReport>> + Send + 'a>> {
+        Box::pin(async move {
+            sqlx::query(
+                "ALTER TABLE corpus_subscription_items
+                 ADD CONSTRAINT test_outage CHECK (status <> 'failed') NOT VALID",
+            )
+            .execute(&self.0)
+            .await?;
+            anyhow::bail!("connection lost")
+        })
+    }
+}
+
+async fn queued_work_is_never_stranded(pool: &PgPool, database_url: &str) {
+    let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url.to_string()));
+    let corpus = corpus(pool).await;
+    let processor = FakeProcessor::default();
+    let mut dispatcher = Dispatcher::default();
+
+    // Recording a listing stops halfway (here: text Postgres rejects). The retry sees one more
+    // upload at the top; every selected video of the retried listing must still be processed.
+    let (source, backfill, _) = add_source(&app, corpus, None, "automatic").await;
+    let known = video("known", None);
+    let interrupted = [known.clone(), video("nul \0 byte", None)];
+    record_snapshot(pool, backfill, snapshot(&interrupted), today())
+        .await
+        .unwrap_err();
+    let retried = [video("uploaded meanwhile", None), known];
+    record_snapshot(pool, backfill, snapshot(&retried), today())
+        .await
+        .unwrap();
+    drain(pool, &mut dispatcher, &processor).await;
+    for item in &retried {
+        assert_eq!(status(pool, source, item).await, "indexed");
+    }
+
+    // The server stops while a canceled backfill's last video runs: nothing would ever claim
+    // it again, so recovery cancels it with the rest.
+    let (source, backfill, _) = add_source(&app, corpus, None, "automatic").await;
+    let running = video("running", None);
+    record_snapshot(
+        pool,
+        backfill,
+        snapshot(std::slice::from_ref(&running)),
+        today(),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE corpus_subscription_items SET status = 'running' WHERE source_url = $1")
+        .bind(&running.source_url)
+        .execute(pool)
+        .await
+        .unwrap();
+    control_backfill(pool, source, backfill, BackfillAction::Cancel)
+        .await
+        .unwrap();
+    recover_interrupted(pool).await.unwrap();
+    assert_eq!(status(pool, source, &running).await, "canceled");
+    let progress = get_backfill(pool, backfill).await.unwrap().unwrap();
+    assert_eq!((progress.queued, progress.canceled), (0, 1));
+
+    // An outage while the outcome is recorded: the running dispatcher picks the video up again.
+    let upload = video("outage", None);
+    new_upload(pool, source, &upload).await;
+    dispatcher
+        .run_next(pool, &OutageProcessor(pool.clone()))
+        .await
+        .unwrap_err();
+    sqlx::query("ALTER TABLE corpus_subscription_items DROP CONSTRAINT test_outage")
+        .execute(pool)
+        .await
+        .unwrap();
+    drain(pool, &mut dispatcher, &processor).await;
+    assert_eq!(status(pool, source, &upload).await, "indexed");
+
+    // A failure through one source leaves the video pending in a review-first source.
+    let (review, review_backfill, _) = add_source(&app, corpus, None, "review_first").await;
+    let shared = video("fail", None);
+    record_snapshot(
+        pool,
+        review_backfill,
+        snapshot(std::slice::from_ref(&shared)),
+        today(),
+    )
+    .await
+    .unwrap();
+    new_upload(pool, source, &shared).await;
+    drain(pool, &mut dispatcher, &processor).await;
+    assert_eq!(status(pool, source, &shared).await, "failed");
+    assert_eq!(status(pool, review, &shared).await, "awaiting_review");
 }
