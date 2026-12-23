@@ -44,6 +44,9 @@ jobs:
   repository-validation:
     name: Repository-local validation
     runs-on: ubuntu-latest
+    env:
+      # Panics keep their line numbers. Full debug info only makes the 50 test programs slow to link.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -65,6 +68,14 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
           components: rustfmt, clippy
+
+      # Dependencies only: some 600 crates. Our own crates are rebuilt every time.
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            .
+            crates/youtube-browser-wasm
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
