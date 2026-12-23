@@ -1,12 +1,18 @@
+mod processing_workflows;
+mod quality;
+mod research;
+mod video_analysis;
+mod youtube_captions;
+
 use tower_http::cors::CorsLayer;
 
 fn app_with_research(state: AppState) -> Router {
-    let research = crate::research_web::router(state.database_url.clone(), state.yt_dlp.clone());
-    let research_quality = crate::research_quality_web::router(state.database_url.clone());
-    let video_analysis = crate::video_analysis_web::router(state.database_url.clone());
-    let yt_dlp_bridge = crate::yt_dlp_bridge_web::router(state.yt_dlp.clone());
+    let research = research::router(state.database_url.clone(), state.yt_dlp.clone());
+    let research_quality = quality::router(state.database_url.clone());
+    let video_analysis = video_analysis::router(state.database_url.clone());
+    let yt_dlp_bridge = youtube_captions::router(state.yt_dlp.clone());
     let processing_workflows =
-        crate::processing_workflows_web::router(state.database_url.clone(), state.yt_dlp.clone());
+        processing_workflows::router(state.database_url.clone(), state.yt_dlp.clone());
     app(state)
         .merge(research)
         .merge(research_quality)
