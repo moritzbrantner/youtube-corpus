@@ -486,21 +486,21 @@ pub async fn list_corpus_videos(
                    SELECT 1 FROM videos cv
                    WHERE cv.id = scoped.video_id AND cv.channel_id = $5))
              AND ($6::uuid IS NULL OR scoped.video_id = $6)
+         ),
+         -- The page is chosen first; transcripts are only counted for its videos.
+         page AS (
+           SELECT v.* FROM filtered_video_ids filtered
+           JOIN videos v ON v.id = filtered.video_id
+           ORDER BY v.updated_at DESC, v.source_url
+           LIMIT $2
          )
          SELECT v.id, v.youtube_id, v.source_url, v.title, v.channel, v.channel_id,
                 v.channel_url, v.thumbnail_url,
                 v.duration_seconds, v.upload_date, v.updated_at, v.categories, v.tags,
                 v.local_video_path,
-                count(DISTINCT st.id)::bigint AS transcript_streams,
-                count(DISTINCT ts.id)::bigint AS transcript_segments,
-                count(DISTINCT st.id) FILTER (WHERE st.source_path IS NOT NULL)::bigint
-                  AS transcript_files,
-                coalesce(
-                  jsonb_agg(DISTINCT st.source_kind) FILTER (WHERE st.source_kind IS NOT NULL),
-                  '[]'::jsonb
-                ) AS transcript_source_kinds,
-                max(st.processing_revision)::bigint AS processing_revision,
-                max(st.retrieved_at) AS last_retrieved_at,
+                streams.transcript_streams, streams.transcript_segments,
+                streams.transcript_files, streams.transcript_source_kinds,
+                streams.processing_revision, streams.last_retrieved_at,
                 coalesce(
                   (SELECT jsonb_agg(jsonb_build_object('id', l.id, 'name', l.name)
                                     ORDER BY lower(l.name), l.id)
@@ -522,15 +522,21 @@ pub async fn list_corpus_videos(
                   SELECT 1 FROM corpus_video_memberships vm
                   WHERE vm.corpus_id = $1 AND vm.video_id = v.id
                 ) AS added_directly
-         FROM filtered_video_ids scoped
-         JOIN videos v ON v.id = scoped.video_id
-         LEFT JOIN transcript_streams st ON st.video_id = v.id
-         LEFT JOIN transcript_segments ts ON ts.stream_id = st.id
-         GROUP BY v.id, v.youtube_id, v.source_url, v.title, v.channel, v.channel_id,
-                  v.channel_url, v.thumbnail_url, v.duration_seconds, v.upload_date,
-                  v.updated_at, v.categories, v.tags, v.local_video_path
-         ORDER BY v.updated_at DESC, v.source_url
-         LIMIT $2",
+         FROM page v
+         CROSS JOIN LATERAL (
+           SELECT count(*)::bigint AS transcript_streams,
+                  coalesce(sum((
+                    SELECT count(*) FROM transcript_segments ts WHERE ts.stream_id = st.id
+                  )), 0)::bigint AS transcript_segments,
+                  count(st.source_path)::bigint AS transcript_files,
+                  coalesce(jsonb_agg(DISTINCT st.source_kind), '[]'::jsonb)
+                    AS transcript_source_kinds,
+                  max(st.processing_revision)::bigint AS processing_revision,
+                  max(st.retrieved_at) AS last_retrieved_at
+           FROM transcript_streams st
+           WHERE st.video_id = v.id
+         ) streams
+         ORDER BY v.updated_at DESC, v.source_url",
     )
     .bind(corpus_id)
     .bind(limit.clamp(1, 500))
