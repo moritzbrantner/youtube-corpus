@@ -1,6 +1,7 @@
 import type { SearchTranscriptsInput } from "../../api";
 
-import type { CorpusVideoFilter, DetectorAttemptFilter } from "./api";
+import type { CorpusVideoFilter } from "./api/corpora";
+import type { DetectorAttemptFilter } from "./api/detectors";
 
 export const corpusKeys = {
   all: ["corpora"] as const,

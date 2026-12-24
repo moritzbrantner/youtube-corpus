@@ -2,7 +2,8 @@
  * Filtering and geometry for profile evidence over video publication dates (#105, Atlas 5.4-5.5).
  * Publication dates come from video metadata only; an unknown date is never placed on the axis.
  */
-import type { EntityOccurrencesReport, IdentityProfile, PersonOccurrencesReport } from "./api";
+import type { EntityOccurrencesReport, PersonOccurrencesReport } from "./api/entities";
+import type { IdentityProfile } from "./api/identities";
 import type { EvidenceKind, MomentModality } from "./url-state";
 
 export type EvidenceFilter = { kind: "" | EvidenceKind; from: string; to: string };

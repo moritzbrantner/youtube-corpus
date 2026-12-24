@@ -19,7 +19,8 @@ import {
   SurfaceTitle,
 } from "@moritzbrantner/ui/shell";
 
-import { getHistoricalTimeline, type IdentityLocalUnit, type IdentityProfile } from "./api";
+import { getHistoricalTimeline } from "./api/events";
+import type { IdentityLocalUnit, IdentityProfile } from "./api/identities";
 import { MentionVideos, PublicationDate, TrackVideos } from "./CorpusEntities";
 import { errorMessage } from "./CorpusLabels";
 import { formatInterval, timestampUrl } from "./evidence";

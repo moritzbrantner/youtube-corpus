@@ -11,7 +11,7 @@ import {
   type VoiceCorrection,
   type VoiceEvidence,
   type VoiceMatchReview,
-} from "./api";
+} from "./api/people";
 import { errorMessage } from "./CorpusLabels";
 import { timestampUrl } from "./evidence";
 

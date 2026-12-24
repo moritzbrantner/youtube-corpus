@@ -28,7 +28,7 @@ import {
   type IdentityCorrection,
   type IdentityLocalUnit,
   type IdentitySummary,
-} from "./api";
+} from "./api/identities";
 import { errorMessage } from "./CorpusLabels";
 import { nameStatusLabel } from "./PersonNamesReview";
 import { ProfileEvidence } from "./ProfileEvidence";

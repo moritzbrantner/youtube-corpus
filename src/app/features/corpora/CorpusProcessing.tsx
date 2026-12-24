@@ -19,16 +19,16 @@ import {
   SurfaceTitle,
 } from "@moritzbrantner/ui/shell";
 
+import { listCorpusVideos } from "./api/corpora";
 import {
   attemptStates,
   getDetectorAttempt,
   getVideoProcessingStatus,
-  listCorpusVideos,
   listDetectorAttempts,
   runVideoDetectorPlan,
   type DetectorAttempt,
   type DetectorAttemptFilter,
-} from "./api";
+} from "./api/detectors";
 import { PipelineStages, VideoPlan, useDetectorProfiles } from "./CorpusDetectors";
 import { errorMessage } from "./CorpusLabels";
 import { ProcessingWorkflows } from "./ProcessingWorkflows";

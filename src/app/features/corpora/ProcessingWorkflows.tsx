@@ -10,16 +10,16 @@ import {
   SurfaceTitle,
 } from "@moritzbrantner/ui/shell";
 
+import type { DetectorInfo } from "./api/detectors";
 import {
   getCorpusWorkflow,
   listProcessingWorkflows,
   setCorpusWorkflowOverrides,
   startCorpusWorkflowRun,
   type CorpusWorkflow,
-  type DetectorInfo,
   type StageOverride,
   type WorkflowRun,
-} from "./api";
+} from "./api/processing-workflows";
 import { useDetectorProfiles } from "./CorpusDetectors";
 import { errorMessage } from "./CorpusLabels";
 import {

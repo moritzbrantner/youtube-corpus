@@ -26,7 +26,7 @@ import {
   listCorpusLabels,
   renameCorpusLabel,
   type CorpusLabel,
-} from "./api";
+} from "./api/corpora";
 import { corpusKeys } from "./query-keys";
 
 /** Shared query for the corpus' user-defined labels. */

@@ -21,12 +21,8 @@ import {
 } from "@moritzbrantner/ui/shell";
 
 import type { SearchMode, SearchResult, SearchTranscriptsInput } from "../../api";
-import {
-  createAnnotation,
-  loadTranscriptContext,
-  recordEvaluationJudgment,
-  searchWithinCorpus,
-} from "./api";
+import { createAnnotation, recordEvaluationJudgment } from "./api/quality";
+import { loadTranscriptContext, searchWithinCorpus } from "./api/search";
 import { OcrEvidenceDetails, formatTimestamp, sourceLabel, timestampUrl } from "./evidence";
 import { corpusKeys } from "./query-keys";
 import {

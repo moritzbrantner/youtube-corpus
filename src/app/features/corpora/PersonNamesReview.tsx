@@ -9,7 +9,7 @@ import {
   type PersonNameReview,
   type PersonNameStatus,
   type PersonNamesReport,
-} from "./api";
+} from "./api/people";
 import { errorMessage } from "./CorpusLabels";
 import { timestampUrl } from "./evidence";
 

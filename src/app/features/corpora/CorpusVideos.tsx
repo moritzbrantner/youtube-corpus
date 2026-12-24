@@ -30,14 +30,15 @@ import {
   assignVideoLabel,
   listCorpusVideos,
   removeVideoLabel,
-  listTranscriptQuality,
-  refreshTranscriptQuality,
-  reprocessCorpusVideo,
   type CorpusLabel,
   type CorpusVideo,
-  type ReprocessStage,
+} from "./api/corpora";
+import { reprocessCorpusVideo, type ReprocessStage } from "./api/detectors";
+import {
+  listTranscriptQuality,
+  refreshTranscriptQuality,
   type TranscriptQuality,
-} from "./api";
+} from "./api/quality";
 import { corpusKeys } from "./query-keys";
 import { directoryUrl, navigateInApp, videoUrl } from "./url-state";
 

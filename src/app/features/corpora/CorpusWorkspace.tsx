@@ -19,7 +19,7 @@ import {
   PageTitle,
 } from "@moritzbrantner/ui/shell";
 
-import { listCorpora } from "./api";
+import { listCorpora } from "./api/corpora";
 import { CorpusAnnotations } from "./CorpusAnnotations";
 import { CorpusEntities } from "./CorpusEntities";
 import { CorpusEvaluation } from "./CorpusEvaluation";

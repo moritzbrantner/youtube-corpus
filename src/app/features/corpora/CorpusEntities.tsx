@@ -30,7 +30,7 @@ import {
   type EntitySummary,
   type PersonOccurrencesReport,
   type PersonSummary,
-} from "./api";
+} from "./api/entities";
 import { errorMessage } from "./CorpusLabels";
 import { timestampUrl } from "./evidence";
 import { corpusKeys } from "./query-keys";
