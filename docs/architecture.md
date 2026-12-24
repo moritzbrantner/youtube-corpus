@@ -39,7 +39,8 @@ of one resource: it parses input, calls the library and maps errors. All routes 
 storage directories) and
 `web::error::ApiError`. SQL and domain rules do not belong there.
 
-The frontend starts at `src/main.tsx`; `src/app/api.ts` is its HTTP client.
+The frontend starts at `src/main.tsx`. `src/app/api.ts` holds the request helpers and the requests
+outside a corpus; `src/app/features/corpora/client/` has one file per corpus resource.
 
 ## HTTP API
 
