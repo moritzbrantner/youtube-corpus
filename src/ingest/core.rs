@@ -348,7 +348,7 @@ async fn ingest_item(
                 video_id,
                 work_dir: request.work_dir.clone(),
                 yt_dlp: request.yt_dlp.clone(),
-                model_dir: PathBuf::from(crate::entities::DEFAULT_MODEL_DIR),
+                model_dir: PathBuf::from(crate::config::DEFAULT_MODEL_DIR),
                 refresh: false,
                 detectors: None,
                 translation_provider: None,

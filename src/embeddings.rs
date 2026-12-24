@@ -85,7 +85,7 @@ impl EmbedderConfig {
             model_dir: std::env::var_os(MODEL_DIR_ENV)
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(crate::entities::DEFAULT_MODEL_DIR)),
+                .unwrap_or_else(|| PathBuf::from(crate::config::DEFAULT_MODEL_DIR)),
             allow_download: std::env::var(ALLOW_DOWNLOAD_ENV).is_ok_and(|value| value == "1"),
         }
     }

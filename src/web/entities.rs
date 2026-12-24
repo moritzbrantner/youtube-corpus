@@ -77,11 +77,9 @@ async fn extract_entities(
 ) -> Result<Json<EntityExtractionReport>, ApiError> {
     let input = input.map(|Json(input)| input).unwrap_or_default();
     let pool = state.pool().await?;
-    let model_dir = PathBuf::from(
-        input
-            .model_dir
-            .unwrap_or_else(|| crate::entities::DEFAULT_MODEL_DIR.to_string()),
-    );
+    let model_dir = input
+        .model_dir
+        .map_or_else(|| state.model_dir(), PathBuf::from);
     let report = crate::entities::extract_corpus_entities(
         &pool,
         corpus_id,

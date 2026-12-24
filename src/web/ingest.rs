@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::context::WebContext;
 use super::error::ApiError;
-use crate::config::{CaptionConfig, CorpusSource, YtDlpConfig};
+use crate::config::{caption_languages_or_default, CaptionConfig, CorpusSource, YtDlpConfig};
 use crate::ingest::runs::{self, IngestRunStatus};
 use crate::ingest::{ingest_corpus, IngestReport, IngestRequest};
 use crate::status::{ListVideosRequest, VideoStatus};
@@ -108,13 +108,7 @@ async fn add_source(
         input.duration_max,
     )?;
 
-    let work_dir = input
-        .work_dir
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("use-case-output/youtube-corpus"));
+    let work_dir = state.work_dir(input.work_dir.as_deref());
     let caption = CaptionConfig {
         enabled: input.captions_enabled.unwrap_or(true),
         include_auto_captions: input.auto_captions_enabled.unwrap_or(true),
@@ -370,6 +364,7 @@ async fn get_ingest_run(
         .ok_or_else(|| ApiError::not_found("Ingest run not found."))
 }
 
+/// Unlike the sources form, this route also takes comma-separated lists and keeps the case.
 fn normalized_languages(languages: Option<Vec<String>>) -> Vec<String> {
     let values = languages
         .unwrap_or_default()
@@ -382,11 +377,7 @@ fn normalized_languages(languages: Option<Vec<String>>) -> Vec<String> {
         })
         .filter(|value| !value.is_empty())
         .collect::<Vec<_>>();
-    if values.is_empty() {
-        vec!["en".to_string()]
-    } else {
-        values
-    }
+    caption_languages_or_default(values)
 }
 
 fn validate_optional_range(

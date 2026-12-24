@@ -32,9 +32,6 @@ pub const ENTITY_PRESET: ModelPreset = ModelPreset::DistilbertMultilingualNerHrl
 pub const ENTITY_MODEL: &str = "distilbert-multilingual-ner-hrl";
 /// Mentions below this producer confidence are dropped as unreliable.
 pub const MIN_ENTITY_CONFIDENCE: f32 = 0.6;
-/// Default directory for downloaded model bundles (generated material lives in
-/// `use-case-output/`).
-pub const DEFAULT_MODEL_DIR: &str = "use-case-output/models";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

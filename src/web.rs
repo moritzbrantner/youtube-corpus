@@ -25,10 +25,11 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::http::HeaderValue;
 use axum::Router;
 use tower_http::cors::CorsLayer;
 
-use crate::config::YtDlpConfig;
+use crate::config::{StorageDirs, YtDlpConfig, DEFAULT_ALLOWED_ORIGIN};
 use crate::search_index::TantivySearch;
 use context::WebContext;
 use error::ApiError;
@@ -41,12 +42,15 @@ pub struct WebServerConfig {
     pub open_browser: bool,
     pub migrate: bool,
     pub yt_dlp: YtDlpConfig,
+    pub dirs: StorageDirs,
+    /// Origin of the hosted frontend that may call this server.
+    pub allowed_origin: HeaderValue,
     /// Opt-in Tantivy lexical pilot (#76) for `/api/search`; `None` keeps Postgres.
     pub tantivy_index_dir: Option<PathBuf>,
 }
 
 pub async fn serve(config: WebServerConfig) -> anyhow::Result<()> {
-    let database_url = resolve_database_url(config.database_url);
+    let database_url = crate::config::database_url(config.database_url);
     if config.migrate {
         if let Some(database_url) = &database_url {
             let pool = crate::db::connect(database_url).await?;
@@ -60,7 +64,7 @@ pub async fn serve(config: WebServerConfig) -> anyhow::Result<()> {
     }
     let search_index =
         open_search_index(config.tantivy_index_dir.as_deref(), database_url.as_deref()).await?;
-    let context = WebContext::new(database_url, config.yt_dlp, search_index);
+    let context = WebContext::new(database_url, config.yt_dlp, config.dirs, search_index);
     let address = SocketAddr::from((config.host, config.port));
     let listener = tokio::net::TcpListener::bind(address).await?;
     let local_address = listener.local_addr()?;
@@ -73,7 +77,7 @@ pub async fn serve(config: WebServerConfig) -> anyhow::Result<()> {
         }
     }
 
-    axum::serve(listener, app(context)).await?;
+    axum::serve(listener, app(context, config.allowed_origin)).await?;
     Ok(())
 }
 
@@ -102,7 +106,7 @@ async fn open_search_index(
     Ok(Some(Arc::new(index)))
 }
 
-fn app(context: WebContext) -> Router {
+fn app(context: WebContext, allowed_origin: HeaderValue) -> Router {
     Router::new()
         .merge(status::router())
         .merge(search::router())
@@ -121,18 +125,16 @@ fn app(context: WebContext) -> Router {
         .nest("/api", Router::new().fallback(api_not_found))
         .fallback(assets::static_asset)
         .with_state(context)
-        .layer(pages_cors_layer())
+        .layer(pages_cors_layer(allowed_origin))
 }
 
 async fn api_not_found() -> ApiError {
     ApiError::not_found("API endpoint not found.")
 }
 
-fn pages_cors_layer() -> CorsLayer {
+fn pages_cors_layer(allowed_origin: HeaderValue) -> CorsLayer {
     CorsLayer::new()
-        .allow_origin(axum::http::HeaderValue::from_static(
-            "https://moritzbrantner.github.io",
-        ))
+        .allow_origin(allowed_origin)
         .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
         .allow_headers([axum::http::header::CONTENT_TYPE])
         .allow_private_network(true)
@@ -147,16 +149,9 @@ fn browser_url(address: SocketAddr) -> String {
     format!("http://{host}:{}", address.port())
 }
 
-fn resolve_database_url(database_url: Option<String>) -> Option<String> {
-    database_url
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .or_else(|| std::env::var("DATABASE_URL").ok())
-}
-
 #[doc(hidden)]
 pub fn app_for_tests(database_url: Option<String>) -> Router {
-    app(WebContext::new(database_url, YtDlpConfig::default(), None))
+    test_app(database_url, None)
 }
 
 #[doc(hidden)]
@@ -164,11 +159,17 @@ pub fn app_for_tests_with_search_index(
     database_url: Option<String>,
     search_index: Arc<TantivySearch>,
 ) -> Router {
-    app(WebContext::new(
+    test_app(database_url, Some(search_index))
+}
+
+fn test_app(database_url: Option<String>, search_index: Option<Arc<TantivySearch>>) -> Router {
+    let context = WebContext::new(
         database_url,
         YtDlpConfig::default(),
-        Some(search_index),
-    ))
+        StorageDirs::default(),
+        search_index,
+    );
+    app(context, HeaderValue::from_static(DEFAULT_ALLOWED_ORIGIN))
 }
 
 #[cfg(test)]

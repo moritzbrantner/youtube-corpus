@@ -1,7 +1,7 @@
 use anyhow::Context;
 use std::time::Duration;
 use youtube_corpus::cli::{Cli, Command, ExportArgs, OutputFormat, SpanArgs, SubscriptionsCommand};
-use youtube_corpus::config::AppConfig;
+use youtube_corpus::config::{AppConfig, StorageDirs};
 use youtube_corpus::web::WebServerConfig;
 
 #[tokio::main]
@@ -22,6 +22,7 @@ async fn main() -> anyhow::Result<()> {
     let port = cli.port;
     let open_browser = !cli.no_open;
     let migrate = cli.migrate;
+    let allowed_origin = cli.allowed_origin.clone();
     let yt_dlp = cli.yt_dlp_config();
 
     match cli.command {
@@ -33,6 +34,8 @@ async fn main() -> anyhow::Result<()> {
                 open_browser,
                 migrate,
                 yt_dlp,
+                dirs: StorageDirs::default(),
+                allowed_origin,
                 tantivy_index_dir: None,
             })
             .await?;
@@ -45,6 +48,8 @@ async fn main() -> anyhow::Result<()> {
                 open_browser,
                 migrate: migrate || args.migrate,
                 yt_dlp,
+                dirs: args.storage_dirs(),
+                allowed_origin,
                 tantivy_index_dir: args.tantivy_index_dir,
             })
             .await?;

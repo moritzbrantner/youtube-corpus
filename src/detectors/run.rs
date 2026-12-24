@@ -9,7 +9,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::{video_plan, DetectorError, VideoDetectorPlan};
-use crate::config::YtDlpConfig;
+use crate::config::{caption_languages_or_default, YtDlpConfig};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -479,11 +479,7 @@ async fn stage_request(
             ReprocessStage::Asr
         },
         work_dir: request.work_dir.clone(),
-        caption_languages: if languages.is_empty() {
-            vec!["en".to_string()]
-        } else {
-            languages.into_iter().collect()
-        },
+        caption_languages: caption_languages_or_default(languages.into_iter().collect()),
         yt_dlp: request.yt_dlp.clone(),
         transcriber_command: config["command"].as_str().map(PathBuf::from),
         transcriber_args: config["args"]

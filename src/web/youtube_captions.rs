@@ -319,7 +319,7 @@ fn normalize_languages(input: &[String]) -> Vec<String> {
         }
     }
     if languages.is_empty() {
-        languages.push("en".to_string());
+        languages.push(crate::config::DEFAULT_CAPTION_LANGUAGE.to_string());
     }
     languages
 }
