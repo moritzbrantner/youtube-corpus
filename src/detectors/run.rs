@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use super::{video_plan, DetectorError, VideoDetectorPlan};
+use super::{video_plan, DetectorError};
 use crate::config::{caption_languages_or_default, YtDlpConfig};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

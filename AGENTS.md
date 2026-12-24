@@ -37,7 +37,8 @@ This project uses Docker services for local development or tests: `postgres`.
 - `src/config.rs` owns every setting and default that more than one module uses, including how
   `DATABASE_URL` is resolved. Name a default there instead of repeating the literal.
 - `src/detectors.rs` resolves which detectors apply to a video; `src/detectors/run.rs` runs them.
-- The frontend API client is split like `src/web/`: `src/app/features/corpora/api/<resource>.ts`.
+- The frontend API client is split like `src/web/`: `src/app/features/corpora/client/<resource>.ts`
+  (not `api/`: the browser tests mock every URL containing `/api/`, dev-server modules included).
   Its types are written by hand; `api-schema` lists operations and examples, not response types.
 - `build.rs` hashes every `.rs` file under `src/` into the processor revision recorded with
   transcripts, so any source edit changes that revision.
