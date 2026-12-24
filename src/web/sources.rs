@@ -15,7 +15,7 @@ use crate::backfill::{
     BackfillAction, BackfillControlError, BackfillEntry, BackfillProgress, HistoryScope,
     HistoryScopeInput,
 };
-use crate::config::{CaptionConfig, CorpusSource};
+use crate::config::{caption_languages_or_default, CaptionConfig, CorpusSource};
 use crate::corpora::CorpusSourceSummary;
 use crate::ingest::{ingest_corpus, IngestReport, IngestRequest};
 use crate::subscriptions::{
@@ -164,12 +164,7 @@ async fn add_source(
             "A non-monitored source must be ingested now so it can belong to the corpus.",
         ));
     }
-    let work_dir = PathBuf::from(
-        input
-            .work_dir
-            .as_deref()
-            .unwrap_or("use-case-output/youtube-corpus"),
-    );
+    let work_dir = state.work_dir(input.work_dir.as_deref());
     let caption = CaptionConfig {
         enabled: true,
         include_auto_captions: input.auto_captions_enabled.unwrap_or(true),
@@ -449,11 +444,7 @@ pub(super) fn normalized_languages(languages: Option<Vec<String>>) -> Vec<String
         .map(|language| language.trim().to_lowercase())
         .filter(|language| !language.is_empty())
         .collect::<Vec<_>>();
-    if normalized.is_empty() {
-        vec!["en".to_string()]
-    } else {
-        normalized
-    }
+    caption_languages_or_default(normalized)
 }
 
 #[cfg(test)]

@@ -84,11 +84,7 @@ fn yt_dlp_diagnostic() -> ToolDiagnostic {
 }
 
 async fn database_diagnostic(database_url: Option<String>) -> DatabaseDiagnostic {
-    let Some(database_url) = database_url
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .or_else(|| std::env::var("DATABASE_URL").ok())
-    else {
+    let Some(database_url) = crate::config::database_url(database_url) else {
         return DatabaseDiagnostic {
             configured: false,
             reachable: false,

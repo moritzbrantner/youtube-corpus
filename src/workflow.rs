@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::cli::ExportFormat;
-use crate::config::{CaptionConfig, CorpusSource, YtDlpConfig};
+use crate::config::{caption_languages_or_default, CaptionConfig, CorpusSource, YtDlpConfig};
+use crate::corpus_export::ExportFormat;
 use crate::detectors::{
     DetectorSetting, MediaCleanup, PlanRunRequest, ScopeKind, StageOutcome, StageReport,
     TranscriberConfig,
@@ -141,7 +141,7 @@ fn default_required_license() -> String {
 }
 
 fn default_caption_languages() -> Vec<String> {
-    vec!["en".to_string()]
+    caption_languages_or_default(Vec::new())
 }
 
 fn default_exports() -> Vec<ExportFormat> {

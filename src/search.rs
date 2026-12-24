@@ -7,7 +7,7 @@ use sqlx::{PgPool, Postgres, Row};
 use uuid::Uuid;
 
 use crate::config::{SearchMode, SourceKind};
-use crate::ingest::vector_literal;
+use crate::embeddings::vector_literal;
 
 #[derive(Debug, Clone)]
 pub struct SearchRequest {

@@ -18,3 +18,4 @@ dist/
 *.json.tmp
 /test-results/
 /playwright-report/
+__pycache__/

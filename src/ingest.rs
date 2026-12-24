@@ -5,8 +5,8 @@ use std::collections::HashSet;
 
 pub use core::{
     add_passage_metadata, embed_stream_segments, stream_segment_id, transcript_segment_contract,
-    transcript_segment_metadata, vector_literal, with_segmentation, write_source_cues,
-    IngestItemReport, IngestReport, IngestRequest, TranscriptSegmentContractInput,
+    transcript_segment_metadata, with_segmentation, write_source_cues, IngestItemReport,
+    IngestReport, IngestRequest, TranscriptSegmentContractInput,
 };
 
 pub async fn ingest_corpus(request: IngestRequest) -> anyhow::Result<IngestReport> {

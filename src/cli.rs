@@ -2,14 +2,18 @@ use std::ffi::OsString;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+use axum::http::HeaderValue;
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use uuid::Uuid;
 
 use crate::benchmark::{BenchmarkRequest, DISTINGUO_SEARCH_QUERIES};
 use crate::config::{
-    AppConfig, BrowserCookieSource, CaptionConfig, CorpusSource, SearchMode, SourceKind,
-    YtDlpConfig,
+    caption_languages_or_default, AppConfig, BrowserCookieSource, CaptionConfig, CorpusSource,
+    SearchMode, SourceKind, StorageDirs, YtDlpConfig, DEFAULT_ALLOWED_ORIGIN, DEFAULT_MODEL_DIR,
+    DEFAULT_WORK_DIR,
 };
+use crate::corpus_export::ExportFormat;
+use crate::embeddings::EmbedderConfig;
 use crate::ingest::IngestRequest;
 use crate::search::SearchRequest;
 use crate::status::{CorpusStatusRequest, ListVideosRequest};
@@ -35,6 +39,9 @@ pub struct Cli {
     pub port: u16,
     #[arg(long, global = true)]
     pub no_open: bool,
+    /// Origin of a hosted frontend whose pages may call this server from the browser.
+    #[arg(long, global = true, value_name = "ORIGIN", default_value = DEFAULT_ALLOWED_ORIGIN, value_parser = parse_origin)]
+    pub allowed_origin: HeaderValue,
     #[arg(
         long = "yt-dlp-arg",
         global = true,
@@ -240,7 +247,7 @@ pub struct TriageBenchArgs {
 #[command(args_override_self = true)]
 pub struct StatsArgs {
     /// Per-item media and output directory written by ingest.
-    #[arg(long, default_value = "use-case-output/youtube-corpus")]
+    #[arg(long, default_value = DEFAULT_WORK_DIR)]
     pub work_dir: PathBuf,
     /// Shared model directory, measured as a whole (default: `TEXT_EMBEDDINGS_MODEL_DIR`,
     /// else `use-case-output/models`).
@@ -265,11 +272,9 @@ pub struct StatsArgs {
 
 impl StatsArgs {
     pub fn into_request(self) -> crate::corpus_stats::CorpusStatsRequest {
-        let model_dir = self.model_dir.unwrap_or_else(|| {
-            std::env::var_os("TEXT_EMBEDDINGS_MODEL_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("use-case-output/models"))
-        });
+        let model_dir = self
+            .model_dir
+            .unwrap_or_else(|| EmbedderConfig::from_env().model_dir);
         let mut shared_dirs = vec![("models".to_string(), model_dir)];
         if let Some(dir) = self.tantivy_index_dir {
             shared_dirs.push(("tantivy index".to_string(), dir));
@@ -328,7 +333,7 @@ pub struct ExtractArgs {
     /// Extracts land in `<out-dir>/<youtube id>/<span or scenes>/` with `manifest.json`.
     #[arg(long, default_value = "use-case-output/extracts")]
     pub out_dir: PathBuf,
-    #[arg(long, default_value = "use-case-output/youtube-corpus")]
+    #[arg(long, default_value = DEFAULT_WORK_DIR)]
     pub work_dir: PathBuf,
     /// Owner opt-in: extract a video whose licence is not Creative Commons.
     #[arg(long)]
@@ -350,10 +355,10 @@ pub struct ProcessArgs {
     /// Directory for the exports and `workflow-report.json`.
     #[arg(long)]
     pub out_dir: PathBuf,
-    #[arg(long, default_value = "use-case-output/youtube-corpus")]
+    #[arg(long, default_value = DEFAULT_WORK_DIR)]
     pub work_dir: PathBuf,
     /// Model cache for the faces, voices, entities and translation stages.
-    #[arg(long, default_value = crate::entities::DEFAULT_MODEL_DIR)]
+    #[arg(long, default_value = DEFAULT_MODEL_DIR)]
     pub model_dir: PathBuf,
     /// Revision recorded in the exports; defaults to `youtube-corpus@<version>`.
     #[arg(long)]
@@ -404,7 +409,7 @@ pub struct ExtractEntitiesArgs {
     #[arg(long)]
     pub corpus: String,
     /// Directory holding (or receiving) the multilingual NER model bundle.
-    #[arg(long, default_value = crate::entities::DEFAULT_MODEL_DIR)]
+    #[arg(long, default_value = DEFAULT_MODEL_DIR)]
     pub model_dir: PathBuf,
     /// Fail instead of downloading a missing model bundle.
     #[arg(long)]
@@ -422,6 +427,22 @@ pub struct ServeArgs {
     /// launch and answer `/api/search` with it. Omit to keep the default Postgres search.
     #[arg(long)]
     pub tantivy_index_dir: Option<PathBuf>,
+    /// Media, captions and output of requests that name no work directory.
+    #[arg(long, default_value = DEFAULT_WORK_DIR)]
+    pub work_dir: PathBuf,
+    /// Model cache for the faces, voices, OCR, entities and translation stages. Embeddings use
+    /// `TEXT_EMBEDDINGS_MODEL_DIR`.
+    #[arg(long, default_value = DEFAULT_MODEL_DIR)]
+    pub model_dir: PathBuf,
+}
+
+impl ServeArgs {
+    pub fn storage_dirs(&self) -> StorageDirs {
+        StorageDirs {
+            work_dir: self.work_dir.clone(),
+            model_dir: self.model_dir.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Parser)]
@@ -459,7 +480,7 @@ pub struct IngestArgs {
     pub channel_url: Option<String>,
     #[arg(long)]
     pub input: Option<PathBuf>,
-    #[arg(long, default_value = "use-case-output/youtube-corpus")]
+    #[arg(long, default_value = DEFAULT_WORK_DIR)]
     pub work_dir: PathBuf,
     #[arg(long)]
     pub caption_language: Vec<String>,
@@ -511,11 +532,7 @@ impl IngestArgs {
         } else {
             anyhow::bail!("one input source is required");
         };
-        let languages = if self.caption_language.is_empty() {
-            vec!["en".to_string()]
-        } else {
-            self.caption_language
-        };
+        let languages = caption_languages_or_default(self.caption_language);
         validate_positive_option("--max-items", self.max_items)?;
         validate_non_negative_range(
             "--duration-min",
@@ -563,7 +580,7 @@ pub struct SubscribeArgs {
     pub channel_url: Option<String>,
     #[arg(long)]
     pub name: Option<String>,
-    #[arg(long, default_value = "use-case-output/youtube-corpus")]
+    #[arg(long, default_value = DEFAULT_WORK_DIR)]
     pub work_dir: PathBuf,
     #[arg(long)]
     pub caption_language: Vec<String>,
@@ -614,11 +631,7 @@ impl SubscribeArgs {
         } else {
             anyhow::bail!("one subscription source is required");
         };
-        let languages = if self.caption_language.is_empty() {
-            vec!["en".to_string()]
-        } else {
-            self.caption_language
-        };
+        let languages = caption_languages_or_default(self.caption_language);
         validate_positive_option("--max-items", self.max_items)?;
         validate_non_negative_range(
             "--duration-min",
@@ -818,11 +831,7 @@ impl BenchmarkArgs {
         if self.top_k <= 0 {
             anyhow::bail!("--top-k must be positive");
         }
-        let languages = if self.caption_language.is_empty() {
-            vec!["en".to_string()]
-        } else {
-            self.caption_language
-        };
+        let languages = caption_languages_or_default(self.caption_language);
         let search_queries = if self.search_queries.is_empty() {
             DISTINGUO_SEARCH_QUERIES
                 .iter()
@@ -1076,44 +1085,6 @@ pub struct ApiSchemaArgs {
     pub typescript: bool,
 }
 
-/// Downstream export formats (see `youtube_corpus::corpus_export`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ExportFormat {
-    /// `source_span_interchange@1` source and span records.
-    SourceSpan,
-    /// `moenarch_corpus_core_batch@1` JSONL for philosophy-extractor.
-    CorpusCore,
-    /// `belief_evidence_interchange@1` evidence references for belief-lab.
-    BeliefEvidence,
-}
-
-impl ExportFormat {
-    pub fn render(
-        self,
-        snapshot: &crate::corpus_export::CorpusExportSnapshot,
-        producer_revision: &str,
-    ) -> anyhow::Result<String> {
-        use crate::corpus_export::{
-            export_belief_evidence, export_corpus_core_jsonl, export_source_span,
-        };
-        match self {
-            Self::SourceSpan => export_source_span(snapshot, producer_revision),
-            Self::CorpusCore => export_corpus_core_jsonl(snapshot, producer_revision),
-            Self::BeliefEvidence => export_belief_evidence(snapshot, producer_revision),
-        }
-    }
-
-    /// The file name `process` writes this export to.
-    pub fn file_name(self) -> &'static str {
-        match self {
-            Self::SourceSpan => "source-span.json",
-            Self::CorpusCore => "corpus-core.jsonl",
-            Self::BeliefEvidence => "belief-evidence.json",
-        }
-    }
-}
-
 #[derive(Debug, Parser)]
 #[command(args_override_self = true)]
 pub struct ExportArgs {
@@ -1135,6 +1106,18 @@ pub struct ExportArgs {
     pub snapshot: Option<PathBuf>,
     #[arg(long)]
     pub migrate: bool,
+}
+
+/// An origin is a scheme and an authority; browsers never send a path or a trailing slash, so
+/// a value with one would silently match nothing.
+fn parse_origin(value: &str) -> Result<HeaderValue, String> {
+    let authority = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))
+        .filter(|rest| !rest.is_empty() && !rest.contains(['/', '?', '#']));
+    authority
+        .and_then(|_| HeaderValue::from_str(value).ok())
+        .ok_or_else(|| "expected an origin such as https://example.org, without a path".to_string())
 }
 
 fn validate_positive_option(name: &str, value: Option<u64>) -> anyhow::Result<()> {

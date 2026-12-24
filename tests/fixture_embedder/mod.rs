@@ -41,7 +41,7 @@ pub fn install_fixture_embedder() {
 /// Fixture vector literal of `text`, for seeding rows directly.
 pub fn fixture_vector_literal(text: &str) -> String {
     let vector = fixture_backend().embed_text(text).expect("fixture vector");
-    youtube_corpus::ingest::vector_literal(vector.as_slice())
+    youtube_corpus::embeddings::vector_literal(vector.as_slice())
 }
 
 /// The `embedding_models` row of the fixture, for seeding rows directly.

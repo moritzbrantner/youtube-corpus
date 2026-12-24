@@ -1,7 +1,59 @@
+//! Settings shared by the CLI, the server and the library modules. A default that more than one
+//! of them uses is defined here and nowhere else.
+
 use std::path::PathBuf;
 
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
+
+pub const DATABASE_URL_ENV: &str = "DATABASE_URL";
+/// Per-item media, captions and output written by ingest.
+pub const DEFAULT_WORK_DIR: &str = "use-case-output/youtube-corpus";
+/// Downloaded model bundles.
+pub const DEFAULT_MODEL_DIR: &str = "use-case-output/models";
+/// Caption language requested when none is named.
+pub const DEFAULT_CAPTION_LANGUAGE: &str = "en";
+/// Origin of the hosted frontend, which may call the local server from the browser.
+pub const DEFAULT_ALLOWED_ORIGIN: &str = "https://moritzbrantner.github.io";
+
+/// The database URL from the command line, else from `DATABASE_URL`. A blank value counts as
+/// not set.
+pub fn database_url(command_line: Option<String>) -> Option<String> {
+    first_configured(command_line, std::env::var(DATABASE_URL_ENV).ok())
+}
+
+fn first_configured(command_line: Option<String>, environment: Option<String>) -> Option<String> {
+    [command_line, environment]
+        .into_iter()
+        .flatten()
+        .map(|value| value.trim().to_string())
+        .find(|value| !value.is_empty())
+}
+
+/// `languages`, or the default caption language when the list is empty.
+pub fn caption_languages_or_default(languages: Vec<String>) -> Vec<String> {
+    if languages.is_empty() {
+        vec![DEFAULT_CAPTION_LANGUAGE.to_string()]
+    } else {
+        languages
+    }
+}
+
+/// Where the server keeps generated files when a request does not say.
+#[derive(Debug, Clone)]
+pub struct StorageDirs {
+    pub work_dir: PathBuf,
+    pub model_dir: PathBuf,
+}
+
+impl Default for StorageDirs {
+    fn default() -> Self {
+        Self {
+            work_dir: PathBuf::from(DEFAULT_WORK_DIR),
+            model_dir: PathBuf::from(DEFAULT_MODEL_DIR),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct AppConfig {
@@ -9,9 +61,8 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
-    pub fn from_env_and_cli(database_url: Option<String>) -> anyhow::Result<Self> {
-        let database_url = database_url
-            .or_else(|| std::env::var("DATABASE_URL").ok())
+    pub fn from_env_and_cli(command_line: Option<String>) -> anyhow::Result<Self> {
+        let database_url = database_url(command_line)
             .ok_or_else(|| anyhow::anyhow!("DATABASE_URL is required or pass --database-url"))?;
         Ok(Self { database_url })
     }
@@ -48,7 +99,7 @@ impl Default for CaptionConfig {
         Self {
             enabled: true,
             include_auto_captions: true,
-            languages: vec!["en".to_string()],
+            languages: caption_languages_or_default(Vec::new()),
         }
     }
 }
@@ -133,4 +184,26 @@ pub enum SearchMode {
     Hybrid,
     Fts,
     Semantic,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_configured;
+
+    fn set(value: &str) -> Option<String> {
+        Some(value.to_string())
+    }
+
+    #[test]
+    fn the_command_line_wins_over_the_environment() {
+        assert_eq!(first_configured(set(" cli "), set("env")), set("cli"));
+        assert_eq!(first_configured(None, set("env ")), set("env"));
+    }
+
+    #[test]
+    fn a_blank_value_counts_as_not_set() {
+        assert_eq!(first_configured(set(" "), set("env")), set("env"));
+        assert_eq!(first_configured(None, set("")), None);
+        assert_eq!(first_configured(None, None), None);
+    }
 }

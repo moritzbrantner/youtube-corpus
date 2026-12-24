@@ -25,6 +25,26 @@ Machine-readable in `.repository.toml` (`[architecture]`); keep both lists ident
 
 This project uses Docker services for local development or tests: `postgres`.
 
+## Where things go
+
+[docs/architecture.md](docs/architecture.md) maps the modules. The rules that are easy to miss:
+
+- `src/web/` holds one file per HTTP resource. A handler parses the request, calls the library
+  module that owns the data, and maps its error through `ApiError`. SQL and domain rules belong
+  in the library module, so the CLI and the server share them. Handlers use the pool of
+  `WebContext`; they do not open connections.
+- Library modules never import `cli` or `web`.
+- `src/config.rs` owns every setting and default that more than one module uses, including how
+  `DATABASE_URL` is resolved. Name a default there instead of repeating the literal.
+- `src/detectors.rs` resolves which detectors apply to a video; `src/detectors/run.rs` runs them.
+- The frontend API client is split like `src/web/`: `src/app/features/corpora/client/<resource>.ts`
+  (not `api/`: the browser tests mock every URL containing `/api/`, dev-server modules included).
+  Its types are written by hand; `api-schema` lists operations and examples, not response types.
+- `build.rs` hashes every `.rs` file under `src/` into the processor revision recorded with
+  transcripts, so any source edit changes that revision.
+- Do not add heuristic language processing or fallbacks: a missing model is an error.
+- The README is the entry point. Feature reference goes into `docs/`.
+
 ## Commands
 
 ```bash

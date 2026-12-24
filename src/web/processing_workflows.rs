@@ -1,7 +1,5 @@
 //! HTTP API for shared processing workflow definitions (#108).
 
-use std::path::PathBuf;
-
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
@@ -135,13 +133,8 @@ async fn start_run(
         corpus_id,
         workflow_id,
         refresh: input.refresh,
-        work_dir: PathBuf::from(
-            input
-                .work_dir
-                .as_deref()
-                .unwrap_or("use-case-output/youtube-corpus"),
-        ),
-        model_dir: PathBuf::from(crate::entities::DEFAULT_MODEL_DIR),
+        work_dir: state.work_dir(input.work_dir.as_deref()),
+        model_dir: state.model_dir(),
         yt_dlp: state.yt_dlp.clone(),
     })
     .await?;

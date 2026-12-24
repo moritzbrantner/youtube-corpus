@@ -22,6 +22,10 @@ use youtube_corpus::{
     UpsertVideoSceneRequest, UpsertVisualTextTrackRequest, VisualProcessingKind, VisualTextRole,
 };
 
+/// These tests export the whole database, so a row another one adds in between changes the
+/// result. They take turns.
+static WHOLE_DATABASE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn insert_video(pool: &sqlx::PgPool, id: Uuid, title: &str) {
     sqlx::query(
         "INSERT INTO videos (id, youtube_id, source_url, title, channel)
@@ -84,6 +88,7 @@ async fn assert_snapshot_matches_database(pool: &sqlx::PgPool, video_id: Option<
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and a pgvector-enabled Postgres database"]
 async fn loader_exports_only_persisted_speaker_turn_rows_with_original_provenance() {
+    let _turn = WHOLE_DATABASE.lock().await;
     fixture_embedder::install_fixture_embedder();
     let Ok(database_url) = std::env::var("DATABASE_URL") else {
         eprintln!("DATABASE_URL unset; skipping");
@@ -174,6 +179,7 @@ async fn loader_exports_only_persisted_speaker_turn_rows_with_original_provenanc
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and a pgvector-enabled Postgres database"]
 async fn loader_keeps_segment_video_scope_and_database_track_order() {
+    let _turn = WHOLE_DATABASE.lock().await;
     fixture_embedder::install_fixture_embedder();
     let Ok(database_url) = std::env::var("DATABASE_URL") else {
         eprintln!("DATABASE_URL unset; skipping");
@@ -419,6 +425,7 @@ async fn loader_keeps_segment_video_scope_and_database_track_order() {
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and a pgvector-enabled Postgres database"]
 async fn resegmentation_records_actual_processor_without_restamping_other_streams() {
+    let _turn = WHOLE_DATABASE.lock().await;
     fixture_embedder::install_fixture_embedder();
     use youtube_corpus::config::YtDlpConfig;
     use youtube_corpus::reprocessing::{reprocess_video, ReprocessRequest, ReprocessStage};

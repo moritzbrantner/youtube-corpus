@@ -348,7 +348,7 @@ async fn ingest_item(
                 video_id,
                 work_dir: request.work_dir.clone(),
                 yt_dlp: request.yt_dlp.clone(),
-                model_dir: PathBuf::from(crate::entities::DEFAULT_MODEL_DIR),
+                model_dir: PathBuf::from(crate::config::DEFAULT_MODEL_DIR),
                 refresh: false,
                 detectors: None,
                 translation_provider: None,
@@ -647,18 +647,6 @@ pub async fn write_source_cues(
     .execute(&mut **tx)
     .await?;
     Ok(())
-}
-
-pub fn vector_literal(values: &[f32]) -> String {
-    let mut output = String::from("[");
-    for (index, value) in values.iter().enumerate() {
-        if index > 0 {
-            output.push(',');
-        }
-        output.push_str(&format!("{value:.8}"));
-    }
-    output.push(']');
-    output
 }
 
 pub struct TranscriptSegmentContractInput<'a> {

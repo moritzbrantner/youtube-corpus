@@ -21,6 +21,42 @@ fn parses_default_web_ui_flags() {
 }
 
 #[test]
+fn serve_takes_storage_directories_and_an_allowed_origin() {
+    let cli = Cli::parse_from([
+        "youtube-corpus",
+        "serve",
+        "--work-dir",
+        "/data/media",
+        "--model-dir",
+        "/data/models",
+        "--allowed-origin",
+        "https://corpus.example.org",
+    ]);
+    assert_eq!(cli.allowed_origin, "https://corpus.example.org");
+    let Some(Command::Serve(args)) = cli.command else {
+        panic!("expected serve command");
+    };
+    let dirs = args.storage_dirs();
+    assert_eq!(dirs.work_dir.to_str(), Some("/data/media"));
+    assert_eq!(dirs.model_dir.to_str(), Some("/data/models"));
+}
+
+#[test]
+fn rejects_an_allowed_origin_no_browser_would_send() {
+    for origin in [
+        "corpus.example.org",
+        "https://",
+        "https://example.org/",
+        "*",
+    ] {
+        let error = Cli::try_parse_from(["youtube-corpus", "--allowed-origin", origin])
+            .expect_err(origin)
+            .to_string();
+        assert!(error.contains("expected an origin"), "{error}");
+    }
+}
+
+#[test]
 fn merges_youtube_corpus_conf_arguments_before_cli_arguments() {
     let dir = tempfile::tempdir().unwrap();
     let config_path = dir.path().join("youtube-corpus.conf");

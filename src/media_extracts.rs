@@ -132,7 +132,7 @@ impl ExtractRequest {
             kinds: ExtractKind::ALL.into_iter().collect(),
             max_height: SCENES_MAX_HEIGHT,
             out_dir,
-            work_dir: PathBuf::from("use-case-output/youtube-corpus"),
+            work_dir: PathBuf::from(crate::config::DEFAULT_WORK_DIR),
             required_license: DEFAULT_REQUIRED_LICENSE.to_string(),
             producer_revision: format!("youtube-corpus@{}", env!("CARGO_PKG_VERSION")),
             keep_media: false,

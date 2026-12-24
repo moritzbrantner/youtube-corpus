@@ -212,14 +212,9 @@ async fn run_video_plan(
         database_url: state.database_url()?,
         corpus_id,
         video_id,
-        work_dir: PathBuf::from(
-            input
-                .work_dir
-                .as_deref()
-                .unwrap_or("use-case-output/youtube-corpus"),
-        ),
+        work_dir: state.work_dir(input.work_dir.as_deref()),
         yt_dlp: state.yt_dlp.clone(),
-        model_dir: PathBuf::from(crate::entities::DEFAULT_MODEL_DIR),
+        model_dir: state.model_dir(),
         refresh: input.refresh.unwrap_or(false),
         detectors: input.detectors,
         translation_provider: None,
@@ -259,12 +254,7 @@ async fn reprocess_video(
         database_url: state.database_url()?,
         video_id,
         stage: input.stage,
-        work_dir: PathBuf::from(
-            input
-                .work_dir
-                .as_deref()
-                .unwrap_or("use-case-output/youtube-corpus"),
-        ),
+        work_dir: state.work_dir(input.work_dir.as_deref()),
         caption_languages: normalized_languages(input.caption_languages),
         yt_dlp: state.yt_dlp.clone(),
         transcriber_command: input.transcriber_command.map(PathBuf::from),
