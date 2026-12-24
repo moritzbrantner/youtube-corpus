@@ -29,7 +29,7 @@ import {
   type DetectorInfo,
   type DetectorSetting,
   type PlanContributor,
-} from "./api";
+} from "./client/detectors";
 import { errorMessage } from "./CorpusLabels";
 import { corpusKeys } from "./query-keys";
 

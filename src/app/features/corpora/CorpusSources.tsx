@@ -14,15 +14,14 @@ import {
 } from "@moritzbrantner/ui";
 
 import { LabelAssignments, useCorpusLabels, useInvalidateLabels } from "./CorpusLabels";
+import { assignSourceLabel, removeSourceLabel } from "./client/corpora";
 import {
   addCorpusSource,
-  assignSourceLabel,
   approveSourcePending,
   checkCorpusSource,
   listSourcePending,
   setSourcePolicy,
   type ProcessingPolicy,
-  removeSourceLabel,
   listCorpusSources,
   setCorpusSourceEnabled,
   setCorpusSourceInterval,
@@ -34,7 +33,7 @@ import {
   type CorpusSource,
   type HistoryScopeInput,
   type HistoryScopeKind,
-} from "./api";
+} from "./client/sources";
 import { corpusKeys } from "./query-keys";
 
 /** Tracked sources of one corpus; refreshes quickly while background work is active. */

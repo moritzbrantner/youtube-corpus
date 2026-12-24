@@ -2,7 +2,7 @@
  * Geometry for claimed historical dates (#107, Atlas 5.5, 7.1). Historical years have no year 0
  * and run into BC, so this axis is fractional astronomical years, never the publication-date axis.
  */
-import type { EventClaim, EventDate, HistoricalTimeline } from "./api";
+import type { EventClaim, EventDate, HistoricalTimeline } from "./client/events";
 import { TRACK_INSET, stackLanes, type Domain } from "./publication-timeline";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

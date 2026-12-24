@@ -16,7 +16,7 @@ import {
   SurfaceTitle,
 } from "@moritzbrantner/ui/shell";
 
-import { listAnnotations } from "./api";
+import { listAnnotations } from "./client/quality";
 import { corpusKeys } from "./query-keys";
 
 type CorpusAnnotationsProps = {

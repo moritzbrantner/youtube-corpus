@@ -17,7 +17,7 @@ import {
   SurfaceTitle,
 } from "@moritzbrantner/ui/shell";
 
-import { listEvaluationCases, runEvaluation } from "./api";
+import { listEvaluationCases, runEvaluation } from "./client/quality";
 import { corpusKeys } from "./query-keys";
 
 type CorpusEvaluationProps = {

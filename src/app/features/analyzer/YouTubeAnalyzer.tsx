@@ -8,6 +8,7 @@ import {
   getVideoAnalysis,
   type VideoAnalysisReport,
 } from "../../api";
+import { DEFAULT_LOCAL_SERVER_ORIGIN } from "../../local-server";
 import { parseYouTubeVideoUrl } from "./youtube-url";
 
 type Phase = "idle" | "connecting" | "ingesting" | "analyzing" | "done" | "error";
@@ -88,11 +89,7 @@ export function YouTubeAnalyzer() {
       setProgressMessage("Connecting to the corpus analysis backend…");
       const ready = await probeBackend(backendUrl);
       if (!ready) {
-        throw new Error(
-          isGitHubPages()
-            ? "Start the local youtube-corpus backend, then retry. The static Pages site cannot run yt-dlp or Postgres itself."
-            : "The youtube-corpus backend is not ready.",
-        );
+        throw new Error("The youtube-corpus backend is not ready.");
       }
 
       persistWorkbenchUrl(parsed.canonicalUrl, backendUrl);
@@ -158,9 +155,7 @@ export function YouTubeAnalyzer() {
 
       <section className="runtime-strip" aria-label="Runtime status">
         <span className={`runtime-dot runtime-dot-${backendState}`} aria-hidden="true" />
-        <strong>
-          {isGitHubPages() ? "Static GitHub Pages + corpus backend" : "Corpus workbench"}
-        </strong>
+        <strong>Corpus workbench</strong>
         <span>{backendMessage}</span>
       </section>
 
@@ -211,7 +206,7 @@ export function YouTubeAnalyzer() {
                   <input
                     id="backend-url"
                     type="url"
-                    placeholder="Same origin or http://127.0.0.1:1420"
+                    placeholder={`Same origin or ${DEFAULT_LOCAL_SERVER_ORIGIN}`}
                     value={backendUrl}
                     onChange={(event) => setBackendUrl(event.target.value)}
                   />
@@ -568,9 +563,7 @@ async function waitForIngest(jobId: string, onProgress: (message: string) => voi
 
 function initialBackendUrl() {
   if (typeof window === "undefined") return "";
-  const configured = new URLSearchParams(window.location.search).get("backend");
-  if (configured) return configured;
-  return isGitHubPages() ? "http://127.0.0.1:1420" : "";
+  return new URLSearchParams(window.location.search).get("backend") ?? "";
 }
 
 function initialVideoUrl() {
@@ -585,10 +578,6 @@ function persistWorkbenchUrl(sourceUrl: string, backendUrl: string) {
   if (backendUrl) url.searchParams.set("backend", backendUrl);
   else url.searchParams.delete("backend");
   window.history.replaceState(null, "", url);
-}
-
-function isGitHubPages() {
-  return typeof window !== "undefined" && window.location.hostname === "moritzbrantner.github.io";
 }
 
 function phaseLabel(phase: Phase) {
