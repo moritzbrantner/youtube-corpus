@@ -32,13 +32,13 @@ import {
   removeVideoLabel,
   type CorpusLabel,
   type CorpusVideo,
-} from "./api/corpora";
-import { reprocessCorpusVideo, type ReprocessStage } from "./api/detectors";
+} from "./client/corpora";
+import { reprocessCorpusVideo, type ReprocessStage } from "./client/detectors";
 import {
   listTranscriptQuality,
   refreshTranscriptQuality,
   type TranscriptQuality,
-} from "./api/quality";
+} from "./client/quality";
 import { corpusKeys } from "./query-keys";
 import { directoryUrl, navigateInApp, videoUrl } from "./url-state";
 

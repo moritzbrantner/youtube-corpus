@@ -2,7 +2,7 @@ import * as React from "react";
 
 import { Badge, Button } from "@moritzbrantner/ui";
 
-import type { EventClaim, HistoricalTimeline as Timeline } from "./api/events";
+import type { EventClaim, HistoricalTimeline as Timeline } from "./client/events";
 import { formatInterval, timestampUrl } from "./evidence";
 import {
   formatEventDate,

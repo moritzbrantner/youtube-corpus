@@ -8,7 +8,7 @@ import {
   type FaceCorrection,
   type FaceEvidence,
   type FaceMatchReview,
-} from "./api/people";
+} from "./client/people";
 import { errorMessage } from "./CorpusLabels";
 import { timestampUrl } from "./evidence";
 

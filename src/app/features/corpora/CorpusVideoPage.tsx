@@ -29,9 +29,9 @@ import {
   getVideoInspection,
   type TranscriptStreamEvidence,
   type VideoInspection,
-} from "./api/corpora";
-import { listTranscriptQuality } from "./api/quality";
-import { loadTranscriptContext } from "./api/search";
+} from "./client/corpora";
+import { listTranscriptQuality } from "./client/quality";
+import { loadTranscriptContext } from "./client/search";
 import { errorMessage, useCorpusLabels } from "./CorpusLabels";
 import { VideoChannel, VideoOverview, VideoReprocessControl } from "./CorpusVideos";
 import {

@@ -10,7 +10,7 @@ import {
   SurfaceTitle,
 } from "@moritzbrantner/ui/shell";
 
-import type { DetectorInfo } from "./api/detectors";
+import type { DetectorInfo } from "./client/detectors";
 import {
   getCorpusWorkflow,
   listProcessingWorkflows,
@@ -19,7 +19,7 @@ import {
   type CorpusWorkflow,
   type StageOverride,
   type WorkflowRun,
-} from "./api/processing-workflows";
+} from "./client/processing-workflows";
 import { useDetectorProfiles } from "./CorpusDetectors";
 import { errorMessage } from "./CorpusLabels";
 import {

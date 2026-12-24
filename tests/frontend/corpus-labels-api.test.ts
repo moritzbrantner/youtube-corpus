@@ -19,7 +19,7 @@
 // until the client exists.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import * as corpora from "../../src/app/features/corpora/api/corpora";
+import * as corpora from "../../src/app/features/corpora/client/corpora";
 
 type Call = { url: string; method: string; body: unknown };
 

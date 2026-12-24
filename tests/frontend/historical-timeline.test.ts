@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import type { EventClaim, HistoricalTimeline } from "../../src/app/features/corpora/api/events";
+import type { EventClaim, HistoricalTimeline } from "../../src/app/features/corpora/client/events";
 import {
   astronomical,
   dateSpan,

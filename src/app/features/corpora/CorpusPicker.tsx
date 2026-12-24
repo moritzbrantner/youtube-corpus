@@ -10,7 +10,7 @@ import {
   SurfaceTitle,
 } from "@moritzbrantner/ui/shell";
 
-import { createCorpus, type Corpus } from "./api/corpora";
+import { createCorpus, type Corpus } from "./client/corpora";
 import { corpusKeys } from "./query-keys";
 
 type CorpusPickerProps = {
