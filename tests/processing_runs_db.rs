@@ -72,7 +72,7 @@ async fn processing_lists_and_inspects_recorded_attempts_of_corpus_videos() {
     };
     let pool = youtube_corpus::db::connect(&database_url).await.unwrap();
     youtube_corpus::db::migrate(&pool).await.unwrap();
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url));
+    let app = youtube_corpus::web::app_for_tests(Some(database_url));
 
     let corpus = Uuid::new_v4();
     let other_corpus = Uuid::new_v4();

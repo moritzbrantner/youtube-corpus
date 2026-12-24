@@ -17,40 +17,33 @@ serves embedded Vite assets from `dist/`, and exposes JSON endpoints under
 
 ## Module Boundaries
 
-- `src/main.rs`: process entrypoint and command dispatch
-- `src/cli.rs`: Clap argument parsing for CLI commands and web server flags
-- `src/api_surface.rs`: runtime-core API surface, examples, and execution-plan metadata
-- `src/api_types.rs`: public HTTP API request/response DTOs
-- `src/web.rs`: Axum HTTP API, static asset serving, and browser launch
-- `src/config.rs`: shared source, caption, search, and external tool config
-- `src/db.rs`: Postgres connection and migration entrypoints
-- `src/ingest.rs`: corpus ingest orchestration and database writes
-- `src/multimodal.rs`: face/voice processing provenance, observations, tracks, and persistence
-- `src/search.rs`: full-text, semantic, and hybrid search queries (default provider)
-- `src/search_index.rs`: opt-in Tantivy literal search pilot (#76) over a rebuildable projection, via Search Engine
-- `src/status.rs`: corpus status and video listing queries
-- `src/corpus_export.rs`: deterministic downstream exports (source-span, corpus-core JSONL, belief-lab evidence) from a loaded `CorpusExportSnapshot`
-- `src/source_span_export.rs`: `source_span_interchange@1` types and builder shared by the database and snapshot exports
-- `src/subscriptions.rs`: saved channel/playlist subscription management
-- `src/youtube.rs`: `yt-dlp` discovery, metadata, and media helpers
-- `src/captions.rs`: caption download and transcript parsing
-- `src/asr.rs`: optional local ASR command integration
-- `src/App.tsx`: browser UI
-- `src/app/api.ts`: frontend HTTP client and TypeScript API types
+Dependencies point one way: `main` and `web` call the library modules, which own rules, SQL
+and external tools. Library modules never import `web` or `cli`.
+
+| Area                 | Modules in `src/`                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Entry points         | `main` (command dispatch), `cli` (arguments), `web` (HTTP), `api_surface` (published operation list)                                  |
+| Configuration, store | `config`, `db` (connection, migrations, readiness), `db_time`, `diagnostics`                                                          |
+| Sources              | `corpora`, `subscriptions`, `source_monitor` (scheduled checks), `backfill` (history), `discovery` (frontier)                         |
+| Ingest               | `ingest` (pipeline; `ingest::runs` owns `ingest_runs`), `youtube`, `yt_dlp`, `captions`, `caption_passages`, `asr`                    |
+| Processing           | `detectors` (profiles, plans, runs), `detector_status`, `processing_workflows`, `workflow` (`process` command), `reprocessing`        |
+| Media                | `media_acquisition` (download, reuse, release), `media_extracts`, `sponsorblock`                                                      |
+| Visual, audio        | `multimodal`, `visual_timeline`, `visual_processing`, `ocr_processing`, `face_processing`, `voice_processing`                         |
+| People and events    | `face_matching`, `voice_matching`, `person_names`, `entities`, `identities`, `events`, `event_extraction`                             |
+| Text and retrieval   | `embeddings`, `reembed`, `search`, `search_index` (Tantivy pilot), `citations`, `translation`, `transcript_*`                         |
+| Reports and exports  | `status`, `corpus_stats`, `video_inspection`, `video_analysis`, `evaluation`, `corpus_export`, `source_span_export`, `media_evidence` |
+
+`web.rs` starts the server and composes the router. Each module in `src/web/` owns the routes
+of one resource: it parses input, calls the library and maps errors. All routes share
+`web::context::WebContext` (database URL, one connection pool, yt-dlp settings) and
+`web::error::ApiError`. SQL and domain rules do not belong there.
+
+The frontend starts at `src/main.tsx`; `src/app/api.ts` is its HTTP client.
 
 ## HTTP API
 
-The browser talks to relative `/api` endpoints:
-
-- `GET /api/database-status`
-- `GET /api/schema`
-- `GET /api/corpus-status`
-- `POST /api/search`
-- `POST /api/transcript-context`
-- `GET /api/downloaded-files`
-- `POST /api/sources`
-- `GET /api/ingest-runs`
-- `GET /api/ingest-runs/{id}`
+The routes are declared in `src/web/*.rs` with their full path. `GET /api/schema` lists the
+published operations.
 
 Request and response bodies use camelCase JSON. Errors use this shape:
 

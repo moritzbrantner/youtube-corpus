@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::config::SearchMode;
 use crate::search::{SearchRequest, SearchResult};
+use crate::transcript_quality::PreferredScope;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -239,8 +240,7 @@ pub async fn run_evaluation(
     if cases.is_empty() {
         anyhow::bail!("no retrieval evaluation cases have been recorded for this corpus");
     }
-    let allowed_video_ids = crate::corpora::corpus_video_ids(pool, corpus_id).await?;
-    let preferred_stream_ids = crate::transcript_quality::preferred_stream_ids(pool).await?;
+    let scope = PreferredScope::load(pool, corpus_id).await?;
     let mut case_reports = Vec::with_capacity(cases.len());
 
     for case in cases {
@@ -248,11 +248,10 @@ pub async fn run_evaluation(
             continue;
         }
         let started = Instant::now();
-        let candidate_top_k = case.top_k.saturating_mul(20).clamp(100, 1000);
         let report = crate::search::search_corpus(SearchRequest {
             database_url: database_url.to_string(),
             query: case.query.clone(),
-            top_k: candidate_top_k,
+            top_k: PreferredScope::candidates(case.top_k),
             mode: case.mode,
             source_kind: None,
             modality: None,
@@ -276,16 +275,7 @@ pub async fn run_evaluation(
             speaker_label: None,
         })
         .await?;
-        let results = report
-            .results
-            .into_iter()
-            .filter(|result| {
-                allowed_video_ids.contains(&result.video_id)
-                    && (result.source_kind == "visual_ocr"
-                        || preferred_stream_ids.contains(&result.stream_id))
-            })
-            .take(case.top_k as usize)
-            .collect::<Vec<_>>();
+        let results = scope.keep(report.results, case.top_k);
         let latency_ms = started.elapsed().as_millis();
         case_reports.push(score_case(&case, &results, latency_ms));
     }

@@ -4,7 +4,7 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn corpus_routes_share_the_standard_database_error_contract() {
-    let app = youtube_corpus::web::app_for_tests_with_research(None);
+    let app = youtube_corpus::web::app_for_tests(None);
     for uri in [
         "/api/corpora",
         "/api/corpora/00000000-0000-5000-8000-000000000001/transcript-quality",

@@ -1,6 +1,5 @@
 pub mod annotations;
 pub mod api_surface;
-pub mod api_types;
 pub mod asr;
 pub mod backfill;
 pub mod benchmark;
@@ -35,12 +34,9 @@ pub mod multimodal;
 pub mod ocr_processing;
 pub mod person_names;
 pub mod processing_workflows;
-pub mod processing_workflows_web;
 pub mod provenance;
 pub mod reembed;
 pub mod reprocessing;
-pub mod research_quality_web;
-pub mod research_web;
 pub mod search;
 pub mod search_index;
 pub mod source_monitor;
@@ -48,12 +44,13 @@ pub mod source_span_export;
 pub mod sponsorblock;
 pub mod status;
 pub mod subscriptions;
+pub mod transcript_context;
 pub mod transcript_quality;
 pub mod transcript_triage;
 pub mod transcript_triage_bench;
 pub mod transcript_triage_store;
 pub mod translation;
-pub mod video_analysis_web;
+pub mod video_analysis;
 pub mod video_inspection;
 pub mod visual_processing;
 pub mod visual_timeline;
@@ -63,7 +60,6 @@ pub mod web;
 pub mod workflow;
 pub mod youtube;
 pub mod yt_dlp;
-pub mod yt_dlp_bridge_web;
 
 pub use annotations::{
     create_annotation, list_annotations, AnnotationSourceKind, CreateAnnotationRequest,

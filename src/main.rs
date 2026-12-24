@@ -26,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.command {
         None => {
-            youtube_corpus::web::serve_with_research(WebServerConfig {
+            youtube_corpus::web::serve(WebServerConfig {
                 database_url,
                 host,
                 port,
@@ -38,7 +38,7 @@ async fn main() -> anyhow::Result<()> {
             .await?;
         }
         Some(Command::Serve(args)) => {
-            youtube_corpus::web::serve_with_research(WebServerConfig {
+            youtube_corpus::web::serve(WebServerConfig {
                 database_url,
                 host,
                 port,

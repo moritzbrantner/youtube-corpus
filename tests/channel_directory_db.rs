@@ -45,7 +45,7 @@ async fn channel_directory_and_scoped_video_lists() {
     };
     let pool = youtube_corpus::db::connect(&database_url).await.unwrap();
     youtube_corpus::db::migrate(&pool).await.unwrap();
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url));
+    let app = youtube_corpus::web::app_for_tests(Some(database_url));
 
     let tag = Uuid::new_v4().simple().to_string()[..8].to_string();
     let corpus = Uuid::new_v4();

@@ -633,7 +633,7 @@ async fn http_review_correction_and_occurrence_contract() {
     let Some(ctx) = context("Face acceptance: HTTP").await else {
         return;
     };
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(ctx.database_url.clone()));
+    let app = youtube_corpus::web::app_for_tests(Some(ctx.database_url.clone()));
     let v = futures_videos(&ctx, 3).await;
     let mut tracks = Vec::new();
     for (index, video) in v.iter().enumerate() {

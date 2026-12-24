@@ -3,7 +3,7 @@
 //!
 //! Authored by a separate acceptance context before any implementation existed, against
 //! main 7fe61c6. The tests drive the public corpus HTTP API through
-//! `youtube_corpus::web::app_for_tests_with_research` and seed only pre-existing tables
+//! `youtube_corpus::web::app_for_tests` and seed only pre-existing tables
 //! (corpora, corpus_subscriptions, corpus_subscription_items, corpus memberships, videos,
 //! transcript evidence), so they compile on main and fail at runtime until the feature exists.
 //!
@@ -80,7 +80,7 @@ impl Fixture {
         let database_url = std::env::var("DATABASE_URL").ok()?;
         let pool = youtube_corpus::db::connect(&database_url).await.unwrap();
         youtube_corpus::db::migrate(&pool).await.unwrap();
-        let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url));
+        let app = youtube_corpus::web::app_for_tests(Some(database_url));
 
         let tag = Uuid::new_v4().simple().to_string()[..8].to_string();
         let corpus = Uuid::new_v4();

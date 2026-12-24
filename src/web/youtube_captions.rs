@@ -1,19 +1,17 @@
+//! Captions of a YouTube video for the browser analyzer, fetched with yt-dlp and without Postgres.
+
 use axum::extract::State;
-use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use url::Url;
 use uuid::Uuid;
 
+use super::context::WebContext;
+use super::error::ApiError;
 use crate::captions::{download_and_parse_captions, TranscriptStream};
 use crate::config::{CaptionConfig, SourceKind, YtDlpConfig};
 use crate::youtube::{enrich_video_metadata, single_url_item};
-
-#[derive(Clone)]
-struct BridgeState {
-    yt_dlp: YtDlpConfig,
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,36 +52,21 @@ struct CaptionBridgePlayer {
     thumbnail_url: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
-struct BridgeErrorBody {
-    error: BridgeErrorMessage,
-}
-
-#[derive(Debug, Serialize)]
-struct BridgeErrorMessage {
-    message: String,
-}
-
-type BridgeError = (StatusCode, Json<BridgeErrorBody>);
-
 struct CaptionAttempt {
     profile: String,
     streams: Vec<TranscriptStream>,
 }
 
-pub fn router(yt_dlp: YtDlpConfig) -> Router {
-    Router::new()
-        .route("/api/youtube-captions", post(fetch_youtube_captions))
-        .with_state(BridgeState { yt_dlp })
+pub(super) fn router() -> Router<WebContext> {
+    Router::new().route("/api/youtube-captions", post(fetch_youtube_captions))
 }
 
 async fn fetch_youtube_captions(
-    State(state): State<BridgeState>,
+    State(state): State<WebContext>,
     Json(input): Json<CaptionBridgeRequest>,
-) -> Result<Json<CaptionBridgeResponse>, BridgeError> {
+) -> Result<Json<CaptionBridgeResponse>, ApiError> {
     if youtube_video_id(&input.source_url).is_none() {
-        return Err(bridge_error(
-            StatusCode::BAD_REQUEST,
+        return Err(ApiError::bad_request(
             "sourceUrl must be an HTTPS YouTube video URL.",
         ));
     }
@@ -101,12 +84,11 @@ async fn fetch_youtube_captions(
     let _ = tokio::fs::remove_dir_all(&work_dir).await;
 
     result.map(Json).map_err(|message| {
-        let status = if message.contains("not found on PATH") || message.contains("MissingBinary") {
-            StatusCode::SERVICE_UNAVAILABLE
+        if message.contains("not found on PATH") || message.contains("MissingBinary") {
+            ApiError::service_unavailable(message)
         } else {
-            StatusCode::BAD_GATEWAY
-        };
-        bridge_error(status, message)
+            ApiError::bad_gateway(message)
+        }
     })
 }
 
@@ -383,17 +365,6 @@ fn is_probable_video_id(value: &str) -> bool {
         && value
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
-}
-
-fn bridge_error(status: StatusCode, message: impl Into<String>) -> BridgeError {
-    (
-        status,
-        Json(BridgeErrorBody {
-            error: BridgeErrorMessage {
-                message: message.into(),
-            },
-        }),
-    )
 }
 
 #[cfg(test)]
