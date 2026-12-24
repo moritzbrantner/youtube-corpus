@@ -7,6 +7,7 @@ use sqlx::types::Json;
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::config::SourceKind;
 use crate::subscriptions::SubscriptionSourceKind;
 
 #[derive(Debug, Clone)]
@@ -95,6 +96,105 @@ pub struct VideoStatus {
     pub metadata: Value,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// Row counts of the whole database, across corpora.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorpusCounts {
+    pub videos: i64,
+    pub streams: i64,
+    pub segments: i64,
+    pub subscriptions: i64,
+    pub enabled_subscriptions: i64,
+    pub source_kinds: Vec<SourceKindCount>,
+    pub languages: Vec<LanguageCount>,
+    pub last_ingest_run: Option<LastIngestRun>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceKindCount {
+    pub source_kind: SourceKind,
+    pub streams: i64,
+    pub segments: i64,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageCount {
+    pub language: String,
+    pub segments: i64,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct LastIngestRun {
+    pub id: String,
+    pub source_url: Option<String>,
+    pub status: String,
+    pub videos_indexed: i64,
+    pub segments_indexed: i64,
+    pub created_at: String,
+}
+
+pub async fn corpus_counts(pool: &sqlx::PgPool) -> anyhow::Result<CorpusCounts> {
+    let counts = sqlx::query(
+        "SELECT
+           (SELECT count(*) FROM videos) AS videos,
+           (SELECT count(*) FROM transcript_streams) AS streams,
+           (SELECT count(*) FROM transcript_segments) AS segments,
+           (SELECT count(*) FROM corpus_subscriptions) AS subscriptions,
+           (SELECT count(*) FROM corpus_subscriptions WHERE enabled) AS enabled_subscriptions",
+    )
+    .fetch_one(pool)
+    .await?;
+    let source_kinds = sqlx::query(
+        "SELECT st.source_kind, count(DISTINCT st.id) AS streams, count(s.id) AS segments
+         FROM transcript_streams st
+         LEFT JOIN transcript_segments s ON s.stream_id = st.id
+         GROUP BY st.source_kind
+         ORDER BY segments DESC",
+    )
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|row| {
+        Ok(SourceKindCount {
+            source_kind: row.try_get::<String, _>("source_kind")?.parse()?,
+            streams: row.try_get("streams")?,
+            segments: row.try_get("segments")?,
+        })
+    })
+    .collect::<anyhow::Result<Vec<_>>>()?;
+    let languages = sqlx::query_as(
+        "SELECT coalesce(language, 'unknown') AS language, count(*) AS segments
+         FROM transcript_segments
+         GROUP BY coalesce(language, 'unknown')
+         ORDER BY segments DESC
+         LIMIT 8",
+    )
+    .fetch_all(pool)
+    .await?;
+    let last_ingest_run = sqlx::query_as(
+        "SELECT id::text AS id, source_url, status, videos_indexed, segments_indexed,
+                created_at::text AS created_at
+         FROM ingest_runs
+         ORDER BY created_at DESC
+         LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(CorpusCounts {
+        videos: counts.try_get("videos")?,
+        streams: counts.try_get("streams")?,
+        segments: counts.try_get("segments")?,
+        subscriptions: counts.try_get("subscriptions")?,
+        enabled_subscriptions: counts.try_get("enabled_subscriptions")?,
+        source_kinds,
+        languages,
+        last_ingest_run,
+    })
 }
 
 pub async fn corpus_status(request: CorpusStatusRequest) -> anyhow::Result<CorpusStatusReport> {

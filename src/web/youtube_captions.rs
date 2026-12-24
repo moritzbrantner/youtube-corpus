@@ -1,3 +1,5 @@
+//! Captions of a YouTube video for the browser analyzer, fetched with yt-dlp and without Postgres.
+
 use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};

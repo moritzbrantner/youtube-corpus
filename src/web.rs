@@ -5,11 +5,19 @@
 
 mod assets;
 mod context;
-mod core;
+mod corpora;
+mod detectors;
+mod entities;
 mod error;
+mod events;
+mod identities;
+mod ingest;
+mod people;
 mod processing_workflows;
 mod quality;
-mod research;
+mod search;
+mod sources;
+mod status;
 mod video_analysis;
 mod youtube_captions;
 
@@ -96,8 +104,16 @@ async fn open_search_index(
 
 fn app(context: WebContext) -> Router {
     Router::new()
-        .merge(core::router())
-        .merge(research::router())
+        .merge(status::router())
+        .merge(search::router())
+        .merge(ingest::router())
+        .merge(corpora::router())
+        .merge(sources::router())
+        .merge(detectors::router())
+        .merge(people::router())
+        .merge(entities::router())
+        .merge(identities::router())
+        .merge(events::router())
         .merge(quality::router())
         .merge(video_analysis::router())
         .merge(youtube_captions::router())

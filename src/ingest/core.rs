@@ -122,29 +122,14 @@ async fn ingest_resolved_items(
     }
 
     let report = IngestReport {
-        workflow: "youtube_corpus_ingest".to_string(),
+        workflow: super::runs::WORKFLOW.to_string(),
         run_id,
         videos_seen,
         videos_indexed,
         segments_indexed,
         items: report_items,
     };
-    sqlx::query(
-        "INSERT INTO ingest_runs (id, source_url, status, videos_seen, videos_indexed, segments_indexed, report)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, videos_seen = EXCLUDED.videos_seen,
-           videos_indexed = EXCLUDED.videos_indexed, segments_indexed = EXCLUDED.segments_indexed,
-           report = EXCLUDED.report",
-    )
-    .bind(run_id)
-    .bind(request.source.source_url())
-    .bind("completed")
-    .bind(report.videos_seen as i64)
-    .bind(report.videos_indexed as i64)
-    .bind(report.segments_indexed as i64)
-    .bind(serde_json::to_value(&report)?)
-    .execute(pool)
-    .await?;
+    super::runs::complete(pool, &request.source.source_url(), &report).await?;
     Ok(report)
 }
 

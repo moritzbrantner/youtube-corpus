@@ -112,6 +112,21 @@ impl SourceKind {
     }
 }
 
+/// Parses the stored form written by [`SourceKind::as_str`].
+impl std::str::FromStr for SourceKind {
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> anyhow::Result<Self> {
+        match value {
+            "caption_manual" => Ok(Self::CaptionManual),
+            "caption_auto" => Ok(Self::CaptionAuto),
+            "asr" => Ok(Self::Asr),
+            "visual_ocr" => Ok(Self::VisualOcr),
+            _ => anyhow::bail!("invalid source_kind: {value}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchMode {

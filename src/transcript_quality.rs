@@ -6,6 +6,9 @@ use serde_json::Value;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use crate::config::SourceKind;
+use crate::search::SearchResult;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptQualitySummary {
@@ -229,11 +232,40 @@ pub async fn list_corpus_quality(
         .collect()
 }
 
-pub async fn preferred_stream_ids(pool: &PgPool) -> anyhow::Result<HashSet<Uuid>> {
-    let ids = sqlx::query_scalar::<_, Uuid>("SELECT stream_id FROM preferred_transcript_streams")
-        .fetch_all(pool)
-        .await?;
-    Ok(ids.into_iter().collect())
+/// What a search limited to a corpus's preferred transcripts may return: on-screen text of the
+/// corpus's videos, and speech only from each video's preferred stream.
+pub struct PreferredScope {
+    pub video_ids: HashSet<Uuid>,
+    stream_ids: HashSet<Uuid>,
+}
+
+impl PreferredScope {
+    pub async fn load(pool: &PgPool, corpus_id: Uuid) -> anyhow::Result<Self> {
+        let video_ids = crate::corpora::corpus_video_ids(pool, corpus_id).await?;
+        let stream_ids = sqlx::query_scalar("SELECT stream_id FROM preferred_transcript_streams")
+            .fetch_all(pool)
+            .await?;
+        Ok(Self {
+            video_ids,
+            stream_ids: stream_ids.into_iter().collect(),
+        })
+    }
+
+    /// How many hits to request so that enough remain after [`Self::keep`].
+    pub fn candidates(top_k: i64) -> i64 {
+        top_k.saturating_mul(20).clamp(100, 1000)
+    }
+
+    /// The first `top_k` hits inside this scope, in their given order.
+    pub fn keep(&self, mut results: Vec<SearchResult>, top_k: i64) -> Vec<SearchResult> {
+        results.retain(|result| {
+            self.video_ids.contains(&result.video_id)
+                && (result.source_kind == SourceKind::VisualOcr.as_str()
+                    || self.stream_ids.contains(&result.stream_id))
+        });
+        results.truncate(usize::try_from(top_k).unwrap_or(usize::MAX));
+        results
+    }
 }
 
 fn quality_from_row(row: sqlx::postgres::PgRow) -> anyhow::Result<TranscriptQualitySummary> {

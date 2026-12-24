@@ -1,3 +1,5 @@
+//! Transcript quality, research annotations and retrieval evaluation of a corpus.
+
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -9,9 +11,7 @@ use uuid::Uuid;
 use super::context::WebContext;
 use super::error::ApiError;
 use crate::annotations::{AnnotationSourceKind, CreateAnnotationRequest, ResearchAnnotation};
-use crate::api_types::SearchTranscriptsInput;
 use crate::evaluation::{EvaluationCase, EvaluationRunReport, RecordJudgmentRequest};
-use crate::search::{OcrCoverage, SearchReport, SearchRequest};
 use crate::transcript_quality::TranscriptQualitySummary;
 
 pub(super) fn router() -> Router<WebContext> {
@@ -23,10 +23,6 @@ pub(super) fn router() -> Router<WebContext> {
         .route(
             "/api/corpora/{corpus_id}/transcript-quality/refresh",
             post(refresh_quality),
-        )
-        .route(
-            "/api/corpora/{corpus_id}/preferred-search",
-            post(preferred_search),
         )
         .route(
             "/api/corpora/{corpus_id}/annotations",
@@ -111,76 +107,6 @@ async fn refresh_quality(
         .await
         .map(Json)
         .map_err(map_domain_error)
-}
-
-async fn preferred_search(
-    State(state): State<WebContext>,
-    AxumPath(corpus_id): AxumPath<Uuid>,
-    Json(input): Json<SearchTranscriptsInput>,
-) -> Result<Json<SearchReport>, ApiError> {
-    if input.query.trim().is_empty() {
-        return Err(ApiError::bad_request("query is required."));
-    }
-    if input.top_k <= 0 {
-        return Err(ApiError::bad_request("topK must be positive."));
-    }
-    let pool = state.pool().await?;
-    let allowed_video_ids = crate::corpora::corpus_video_ids(&pool, corpus_id)
-        .await
-        .map_err(map_domain_error)?;
-    let preferred_stream_ids = crate::transcript_quality::preferred_stream_ids(&pool)
-        .await
-        .map_err(ApiError::internal)?;
-    let requested_top_k = input.top_k;
-    let candidate_top_k = requested_top_k.saturating_mul(20).clamp(100, 1000);
-    let mut report = crate::search::search_corpus(SearchRequest {
-        database_url: state.database_url()?,
-        query: input.query,
-        top_k: candidate_top_k,
-        mode: input.mode,
-        source_kind: input.source_kind,
-        modality: input.modality,
-        video_id: input.video_id,
-        language: input.language,
-        transcript_start_min: input.transcript_start_min,
-        transcript_start_max: input.transcript_start_max,
-        upload_date_from: input.upload_date_from,
-        upload_date_to: input.upload_date_to,
-        duration_min: input.duration_min,
-        duration_max: input.duration_max,
-        channel_query: input.channel_query,
-        title_query: input.title_query,
-        category_query: input.category_query,
-        tag_query: input.tag_query,
-        metadata_query: input.metadata_query,
-        view_count_min: input.view_count_min,
-        view_count_max: input.view_count_max,
-        youtube_id: None,
-        corpus_id: Some(corpus_id),
-        speaker_label: None,
-    })
-    .await
-    .map_err(ApiError::internal)?;
-    report.ocr_coverage = Some(ocr_coverage(&pool, &allowed_video_ids).await?);
-    report.results.retain(|result| {
-        allowed_video_ids.contains(&result.video_id)
-            && (result.source_kind == "visual_ocr"
-                || preferred_stream_ids.contains(&result.stream_id))
-    });
-    report
-        .results
-        .truncate(usize::try_from(requested_top_k).unwrap_or(usize::MAX));
-    Ok(Json(report))
-}
-
-/// A missing OCR processing run is unknown coverage, never a negative finding.
-async fn ocr_coverage(
-    pool: &sqlx::PgPool,
-    video_ids: &std::collections::HashSet<Uuid>,
-) -> Result<OcrCoverage, ApiError> {
-    crate::search::corpus_ocr_coverage(pool, video_ids)
-        .await
-        .map_err(ApiError::internal)
 }
 
 async fn list_annotations(
@@ -281,7 +207,7 @@ async fn run_evaluation(
         .map_err(map_domain_error)
 }
 
-fn map_domain_error(error: anyhow::Error) -> ApiError {
+pub(super) fn map_domain_error(error: anyhow::Error) -> ApiError {
     let message = error.to_string();
     if message.contains("required")
         || message.contains("must")
