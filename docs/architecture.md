@@ -20,22 +20,23 @@ serves embedded Vite assets from `dist/`, and exposes JSON endpoints under
 Dependencies point one way: `main` and `web` call the library modules, which own rules, SQL
 and external tools. Library modules never import `web` or `cli`.
 
-| Area                 | Modules in `src/`                                                                                                                     |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Entry points         | `main` (command dispatch), `cli` (arguments), `web` (HTTP), `api_surface` (published operation list)                                  |
-| Configuration, store | `config`, `db` (connection, migrations, readiness), `db_time`, `diagnostics`                                                          |
-| Sources              | `corpora`, `subscriptions`, `source_monitor` (scheduled checks), `backfill` (history), `discovery` (frontier)                         |
-| Ingest               | `ingest` (pipeline; `ingest::runs` owns `ingest_runs`), `youtube`, `yt_dlp`, `captions`, `caption_passages`, `asr`                    |
-| Processing           | `detectors` (profiles, plans, runs), `detector_status`, `processing_workflows`, `workflow` (`process` command), `reprocessing`        |
-| Media                | `media_acquisition` (download, reuse, release), `media_extracts`, `sponsorblock`                                                      |
-| Visual, audio        | `multimodal`, `visual_timeline`, `visual_processing`, `ocr_processing`, `face_processing`, `voice_processing`                         |
-| People and events    | `face_matching`, `voice_matching`, `person_names`, `entities`, `identities`, `events`, `event_extraction`                             |
-| Text and retrieval   | `embeddings`, `reembed`, `search`, `search_index` (Tantivy pilot), `citations`, `translation`, `transcript_*`                         |
-| Reports and exports  | `status`, `corpus_stats`, `video_inspection`, `video_analysis`, `evaluation`, `corpus_export`, `source_span_export`, `media_evidence` |
+| Area                 | Modules in `src/`                                                                                                                                                 |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Entry points         | `main` (command dispatch), `cli` (arguments), `web` (HTTP), `api_surface` (published operation list)                                                              |
+| Configuration, store | `config` (shared settings and their defaults), `db` (connection, migrations, readiness), `db_time`, `diagnostics`                                                 |
+| Sources              | `corpora`, `subscriptions`, `source_monitor` (scheduled checks), `backfill` (history), `discovery` (frontier)                                                     |
+| Ingest               | `ingest` (pipeline; `ingest::runs` owns `ingest_runs`), `youtube`, `yt_dlp`, `captions`, `caption_passages`, `asr`                                                |
+| Processing           | `detectors` (profiles, resolved plans; `detectors::run` executes them), `detector_status`, `processing_workflows`, `workflow` (`process` command), `reprocessing` |
+| Media                | `media_acquisition` (download, reuse, release), `media_extracts`, `sponsorblock`                                                                                  |
+| Visual, audio        | `multimodal`, `visual_timeline`, `visual_processing`, `ocr_processing`, `face_processing`, `voice_processing`                                                     |
+| People and events    | `face_matching`, `voice_matching`, `person_names`, `entities`, `identities`, `events`, `event_extraction`                                                         |
+| Text and retrieval   | `embeddings`, `reembed`, `search`, `search_index` (Tantivy pilot), `citations`, `translation`, `transcript_*`                                                     |
+| Reports and exports  | `status`, `corpus_stats`, `video_inspection`, `video_analysis`, `evaluation`, `corpus_export`, `source_span_export`, `media_evidence`                             |
 
 `web.rs` starts the server and composes the router. Each module in `src/web/` owns the routes
 of one resource: it parses input, calls the library and maps errors. All routes share
-`web::context::WebContext` (database URL, one connection pool, yt-dlp settings) and
+`web::context::WebContext` (database URL, one connection pool, yt-dlp settings,
+storage directories) and
 `web::error::ApiError`. SQL and domain rules do not belong there.
 
 The frontend starts at `src/main.tsx`; `src/app/api.ts` is its HTTP client.
