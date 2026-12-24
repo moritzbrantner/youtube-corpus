@@ -498,7 +498,7 @@ fn non_negative_zero(value: f64) -> f64 {
 }
 
 fn ratio(numerator: f64, denominator: f64) -> Option<f64> {
-    (denominator > 0.0).then(|| numerator / denominator)
+    (denominator > 0.0).then_some(numerator / denominator)
 }
 
 /// Dynamic SQL in this module only interpolates catalog identifiers quoted here.
