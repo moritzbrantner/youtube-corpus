@@ -1,3 +1,4 @@
+import { DEFAULT_LOCAL_SERVER_ORIGIN } from "../../local-server";
 import initYoutubeBrowserWasm, {
   extractPlayerResponse,
   json3ToWebVtt,
@@ -76,7 +77,6 @@ type LocalCaptionBridgeResponse = {
 type JsonRecord = Record<string, unknown>;
 
 const INNERTUBE_PUBLIC_WEB_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
-const DEFAULT_LOCAL_YT_DLP_ORIGIN = "http://127.0.0.1:1420";
 
 // The release endpoint is also exposed by current YouTube.js and is useful for
 // browser callers because a string POST can stay a CORS-simple request. Current
@@ -474,7 +474,7 @@ async function localBridgeError(response: Response) {
 function localYtDlpBridgeOrigin() {
   if (typeof window === "undefined") return null;
   const configured = new URLSearchParams(window.location.search).get("backend");
-  const candidate = configured || DEFAULT_LOCAL_YT_DLP_ORIGIN;
+  const candidate = configured || DEFAULT_LOCAL_SERVER_ORIGIN;
   try {
     const url = new URL(candidate);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;

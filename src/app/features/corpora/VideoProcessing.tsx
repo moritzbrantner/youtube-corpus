@@ -1,7 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Badge, Button } from "@moritzbrantner/ui";
-import { getVideoProcessingStatus, runVideoDetectorPlan, type StageState } from "./api";
+import {
+  getVideoProcessingStatus,
+  runVideoDetectorPlan,
+  type StageState,
+} from "./client/detectors";
 import { corpusKeys } from "./query-keys";
 
 /**

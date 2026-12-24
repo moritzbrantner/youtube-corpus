@@ -16,12 +16,12 @@ import type {
   WorkflowEditorNodeTemplate,
 } from "@moritzbrantner/workflow-editor/core";
 
+import type { DetectorInfo } from "./client/detectors";
 import {
   detectorNodeKindPrefix,
   getProcessingWorkflow,
   saveProcessingWorkflow,
-  type DetectorInfo,
-} from "./api";
+} from "./client/processing-workflows";
 import { useDetectorProfiles } from "./CorpusDetectors";
 import { errorMessage } from "./CorpusLabels";
 import { navigateInApp, processingWorkflowUrl, workflowEditorUrl } from "./url-state";

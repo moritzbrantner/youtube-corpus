@@ -75,7 +75,7 @@ test("an old #add link opens the Sources page instead of the analyzer", async ({
   await page.goto("/#add");
 
   await expect(page).toHaveURL(/\/sources(\?|$)/);
-  await expect(page.getByText("Tracked sources")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tracked sources", exact: true })).toBeVisible();
   await expect(page.getByRole("form", { name: "Add source" })).toBeVisible();
   await expect(page.getByRole("heading", { name: /Analyze a YouTube video/ })).toHaveCount(0);
 });
@@ -105,7 +105,7 @@ test("changing the hash to a retired page in a running app redirects too", async
   });
 
   await expect(page).toHaveURL(/\/sources(\?|$)/);
-  await expect(page.getByText("Tracked sources")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tracked sources", exact: true })).toBeVisible();
 });
 
 test("the advanced local UI navigates to the canonical pages, not the retired ones", async ({

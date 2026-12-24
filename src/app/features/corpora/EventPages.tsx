@@ -28,15 +28,15 @@ import {
   getEventProfile,
   getHistoricalTimeline,
   listEvents,
-  listIdentities,
-  loadTranscriptContext,
   type ClaimInput,
   type ClaimPredicate,
   type EventClaim,
   type EventCorrection,
   type EventDate,
   type EventSummary,
-} from "./api";
+} from "./client/events";
+import { listIdentities } from "./client/identities";
+import { loadTranscriptContext } from "./client/search";
 import { errorMessage } from "./CorpusLabels";
 import { formatInterval } from "./evidence";
 import { formatEventDate, formatYear } from "./historical-timeline";

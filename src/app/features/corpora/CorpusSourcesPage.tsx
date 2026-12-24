@@ -29,7 +29,7 @@ import {
   useCorpusSources,
 } from "./CorpusSources";
 import { CorpusVideos } from "./CorpusVideos";
-import { listCorpusChannels, type CorpusChannel, type CorpusVideoSource } from "./api";
+import { listCorpusChannels, type CorpusChannel, type CorpusVideoSource } from "./client/corpora";
 import { corpusKeys } from "./query-keys";
 import { directoryUrl, navigateInApp } from "./url-state";
 

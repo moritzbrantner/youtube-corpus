@@ -370,7 +370,7 @@ function resolveApiPath(path: string) {
   return apiBaseUrl ? `${apiBaseUrl}${path}` : path;
 }
 
-function jsonPost<T>(path: string, body: unknown) {
+export function jsonPost<T>(path: string, body: unknown) {
   return apiFetch<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

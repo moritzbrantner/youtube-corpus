@@ -3,6 +3,8 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
+import { devProxyTarget } from "./src/app/local-server.ts";
+
 export default defineConfig({
   base: "./",
   plugins: [react(), tailwindcss()],
@@ -20,7 +22,7 @@ export default defineConfig({
     port: 5173,
     host: "127.0.0.1",
     proxy: {
-      "/api": "http://127.0.0.1:1420",
+      "/api": devProxyTarget(process.env.YOUTUBE_CORPUS_SERVER),
     },
     watch: {
       ignored: ["**/target/**"],

@@ -27,11 +27,11 @@ import type { SearchResult } from "../../api";
 import { parseYouTubeVideoUrl } from "../analyzer/youtube-url";
 import {
   getVideoInspection,
-  listTranscriptQuality,
-  loadTranscriptContext,
   type TranscriptStreamEvidence,
   type VideoInspection,
-} from "./api";
+} from "./client/corpora";
+import { listTranscriptQuality } from "./client/quality";
+import { loadTranscriptContext } from "./client/search";
 import { errorMessage, useCorpusLabels } from "./CorpusLabels";
 import { VideoChannel, VideoOverview, VideoReprocessControl } from "./CorpusVideos";
 import {
