@@ -119,7 +119,7 @@ bun run dev:frontend
 ```
 
 Vite runs on `http://127.0.0.1:5173` and proxies `/api` to the Rust server on
-`http://127.0.0.1:1420`.
+`http://127.0.0.1:1420`, or on `YOUTUBE_CORPUS_SERVER` when that is set.
 
 ## Using the corpus
 
