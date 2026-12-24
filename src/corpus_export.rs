@@ -48,6 +48,41 @@ const CORPUS_CORE_TEXT_SEPARATOR: &str = "\n";
 /// An additional segment record would break philosophy-extractor's text-only v1 intake.
 const SPEAKER_TURNS_METADATA_SCHEMA: &str = "youtube-corpus/speaker_turns@1";
 
+/// The export formats, as the CLI and workflow plans name them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ExportFormat {
+    /// `source_span_interchange@1` source and span records.
+    SourceSpan,
+    /// `moenarch_corpus_core_batch@1` JSONL for philosophy-extractor.
+    CorpusCore,
+    /// `belief_evidence_interchange@1` evidence references for belief-lab.
+    BeliefEvidence,
+}
+
+impl ExportFormat {
+    pub fn render(
+        self,
+        snapshot: &CorpusExportSnapshot,
+        producer_revision: &str,
+    ) -> anyhow::Result<String> {
+        match self {
+            Self::SourceSpan => export_source_span(snapshot, producer_revision),
+            Self::CorpusCore => export_corpus_core_jsonl(snapshot, producer_revision),
+            Self::BeliefEvidence => export_belief_evidence(snapshot, producer_revision),
+        }
+    }
+
+    /// The file name `process` writes this export to.
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Self::SourceSpan => "source-span.json",
+            Self::CorpusCore => "corpus-core.jsonl",
+            Self::BeliefEvidence => "belief-evidence.json",
+        }
+    }
+}
+
 /// The corpus state every export is computed from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

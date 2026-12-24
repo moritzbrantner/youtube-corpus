@@ -135,7 +135,7 @@
 //!
 //! `youtube-corpus export --format <source-span|corpus-core|belief-evidence>
 //! --producer-revision <rev> [--video-id <uuid>] [--output <path>] [--snapshot <file.json>]
-//! [--migrate]`, parsed into `Command::Export(cli::ExportArgs { format: cli::ExportFormat,
+//! [--migrate]`, parsed into `Command::Export(cli::ExportArgs { format: ExportFormat,
 //! producer_revision: String, video_id: Option<Uuid>, output: Option<PathBuf>, snapshot:
 //! Option<PathBuf>, migrate: bool })` with `ExportFormat::{SourceSpan, CorpusCore,
 //! BeliefEvidence}`. Without `--snapshot` it loads the snapshot from Postgres; with
@@ -165,10 +165,10 @@ use std::path::PathBuf;
 use support::*;
 use uuid::Uuid;
 use youtube_corpus::citations::{media_spans, ContextWindow, SpanQuery};
-use youtube_corpus::cli::{Cli, Command, ExportFormat};
+use youtube_corpus::cli::{Cli, Command};
 use youtube_corpus::corpus_export::{
     export_belief_evidence, export_corpus_core_jsonl, export_source_span, CorpusExportSnapshot,
-    ExportTranscriptSegment, BELIEF_EVIDENCE_INTERCHANGE_SCHEMA,
+    ExportFormat, ExportTranscriptSegment, BELIEF_EVIDENCE_INTERCHANGE_SCHEMA,
     BELIEF_EVIDENCE_INTERCHANGE_VERSION_V1, BELIEF_EVIDENCE_INTERCHANGE_VERSION_V2,
     CORPUS_CORE_BATCH_SCHEMA, CORPUS_CORE_BATCH_VERSION_V1,
 };

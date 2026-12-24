@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::cli::ExportFormat;
 use crate::config::{CaptionConfig, CorpusSource, YtDlpConfig};
+use crate::corpus_export::ExportFormat;
 use crate::detectors::{
     DetectorSetting, MediaCleanup, PlanRunRequest, ScopeKind, StageOutcome, StageReport,
     TranscriberConfig,

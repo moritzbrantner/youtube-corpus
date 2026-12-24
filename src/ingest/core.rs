@@ -649,18 +649,6 @@ pub async fn write_source_cues(
     Ok(())
 }
 
-pub fn vector_literal(values: &[f32]) -> String {
-    let mut output = String::from("[");
-    for (index, value) in values.iter().enumerate() {
-        if index > 0 {
-            output.push(',');
-        }
-        output.push_str(&format!("{value:.8}"));
-    }
-    output.push(']');
-    output
-}
-
 pub struct TranscriptSegmentContractInput<'a> {
     pub stream_id: Uuid,
     pub source_url: &'a str,

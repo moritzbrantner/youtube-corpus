@@ -10,6 +10,7 @@ use crate::config::{
     AppConfig, BrowserCookieSource, CaptionConfig, CorpusSource, SearchMode, SourceKind,
     YtDlpConfig,
 };
+use crate::corpus_export::ExportFormat;
 use crate::ingest::IngestRequest;
 use crate::search::SearchRequest;
 use crate::status::{CorpusStatusRequest, ListVideosRequest};
@@ -1074,44 +1075,6 @@ pub struct DiagnosticsArgs {
 pub struct ApiSchemaArgs {
     #[arg(long)]
     pub typescript: bool,
-}
-
-/// Downstream export formats (see `youtube_corpus::corpus_export`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ExportFormat {
-    /// `source_span_interchange@1` source and span records.
-    SourceSpan,
-    /// `moenarch_corpus_core_batch@1` JSONL for philosophy-extractor.
-    CorpusCore,
-    /// `belief_evidence_interchange@1` evidence references for belief-lab.
-    BeliefEvidence,
-}
-
-impl ExportFormat {
-    pub fn render(
-        self,
-        snapshot: &crate::corpus_export::CorpusExportSnapshot,
-        producer_revision: &str,
-    ) -> anyhow::Result<String> {
-        use crate::corpus_export::{
-            export_belief_evidence, export_corpus_core_jsonl, export_source_span,
-        };
-        match self {
-            Self::SourceSpan => export_source_span(snapshot, producer_revision),
-            Self::CorpusCore => export_corpus_core_jsonl(snapshot, producer_revision),
-            Self::BeliefEvidence => export_belief_evidence(snapshot, producer_revision),
-        }
-    }
-
-    /// The file name `process` writes this export to.
-    pub fn file_name(self) -> &'static str {
-        match self {
-            Self::SourceSpan => "source-span.json",
-            Self::CorpusCore => "corpus-core.jsonl",
-            Self::BeliefEvidence => "belief-evidence.json",
-        }
-    }
 }
 
 #[derive(Debug, Parser)]

@@ -388,7 +388,15 @@ where
 
 /// Postgres `vector` literal of `values`.
 pub fn vector_literal(values: &[f32]) -> String {
-    crate::ingest::vector_literal(values)
+    let mut output = String::from("[");
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            output.push(',');
+        }
+        output.push_str(&format!("{value:.8}"));
+    }
+    output.push(']');
+    output
 }
 
 #[cfg(test)]
