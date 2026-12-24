@@ -337,7 +337,7 @@ async fn aligned_name_tags_name_people_and_corrections_survive_reruns() {
     );
 
     // Rejecting through HTTP removes the name but keeps the face evidence and matching.
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(ctx.database_url.clone()));
+    let app = youtube_corpus::web::app_for_tests(Some(ctx.database_url.clone()));
     let response = app
         .oneshot(
             Request::builder()

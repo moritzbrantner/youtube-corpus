@@ -50,7 +50,7 @@ async fn video_page_lists_separate_speech_and_ocr_evidence_and_resolves_moments(
     };
     let pool = youtube_corpus::db::connect(&database_url).await.unwrap();
     youtube_corpus::db::migrate(&pool).await.unwrap();
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url));
+    let app = youtube_corpus::web::app_for_tests(Some(database_url));
 
     let corpus = Uuid::new_v4();
     let video = Uuid::new_v4();

@@ -40,7 +40,7 @@ impl Fixture {
             .unwrap();
         Some(Self {
             pool,
-            app: youtube_corpus::web::app_for_tests_with_research(Some(url)),
+            app: youtube_corpus::web::app_for_tests(Some(url)),
             corpus,
             noise: std::cell::Cell::new(0),
         })

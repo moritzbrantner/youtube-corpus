@@ -223,7 +223,7 @@ async fn initial_history_backfill() {
 
 async fn history_scopes_select_from_the_recorded_snapshot(pool: &PgPool, database_url: &str) {
     let pool = pool.clone();
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url.to_string()));
+    let app = youtube_corpus::web::app_for_tests(Some(database_url.to_string()));
     let corpus = corpus(&pool).await;
     let processor = FakeProcessor::default();
     let mut dispatcher = Dispatcher::default();
@@ -399,7 +399,7 @@ async fn history_scopes_select_from_the_recorded_snapshot(pool: &PgPool, databas
 
 async fn backfill_controls_fairness_review_and_recovery(pool: &PgPool, database_url: &str) {
     let pool = pool.clone();
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url.to_string()));
+    let app = youtube_corpus::web::app_for_tests(Some(database_url.to_string()));
     let corpus = corpus(&pool).await;
     let processor = FakeProcessor::default();
     let mut dispatcher = Dispatcher::default();
@@ -556,7 +556,7 @@ impl ItemProcessor for OutageProcessor {
 }
 
 async fn queued_work_is_never_stranded(pool: &PgPool, database_url: &str) {
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url.to_string()));
+    let app = youtube_corpus::web::app_for_tests(Some(database_url.to_string()));
     let corpus = corpus(pool).await;
     let processor = FakeProcessor::default();
     let mut dispatcher = Dispatcher::default();

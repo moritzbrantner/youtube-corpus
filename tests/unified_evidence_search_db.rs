@@ -221,7 +221,7 @@ async fn one_corpus_query_ranks_speech_and_ocr_tracks_with_provenance() {
     .await
     .unwrap();
 
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url));
+    let app = youtube_corpus::web::app_for_tests(Some(database_url));
     let speech_favored = query(
         &app,
         corpus_id,

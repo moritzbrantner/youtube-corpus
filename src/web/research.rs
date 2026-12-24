@@ -1,26 +1,26 @@
-use std::net::IpAddr;
 use std::path::PathBuf;
 
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::context::WebContext;
+use super::error::ApiError;
 use crate::api_types::SearchTranscriptsInput;
 use crate::backfill::{
     BackfillAction, BackfillControlError, BackfillEntry, BackfillProgress, HistoryScope,
     HistoryScopeInput,
 };
-use crate::config::{CaptionConfig, CorpusSource, YtDlpConfig};
+use crate::config::{CaptionConfig, CorpusSource};
 use crate::corpora::{
     Corpus, CorpusLabel, CorpusSourceSummary, CorpusVideoSummary, CreateCorpusRequest, LabelError,
 };
 use crate::detectors::{
-    CorpusDetectorProfiles, DetectorError, DetectorSetting, PlanRunReport, PlanRunRequest,
-    ScopeKind, VideoDetectorPlan,
+    CorpusDetectorProfiles, DetectorSetting, PlanRunReport, PlanRunRequest, ScopeKind,
+    VideoDetectorPlan,
 };
 use crate::entities::{
     EntityExtractionReport, EntityLookupReport, EntityOccurrencesReport, PersonOccurrencesReport,
@@ -34,17 +34,7 @@ use crate::subscriptions::{
     SubscriptionSourceKind,
 };
 
-#[derive(Clone)]
-struct ResearchState {
-    database_url: Option<String>,
-    yt_dlp: YtDlpConfig,
-}
-
-pub fn router(database_url: Option<String>, yt_dlp: YtDlpConfig) -> Router {
-    let state = ResearchState {
-        database_url,
-        yt_dlp,
-    };
+pub(super) fn router() -> Router<WebContext> {
     Router::new()
         .route("/api/corpora", get(list_corpora).post(create_corpus))
         .route("/api/corpora/{corpus_id}", get(get_corpus))
@@ -220,7 +210,6 @@ pub fn router(database_url: Option<String>, yt_dlp: YtDlpConfig) -> Router {
         .route("/api/events/{event_id}", get(event_profile))
         .route("/api/events/{event_id}/claims", post(add_event_claim))
         .route("/api/events/{event_id}/corrections", post(correct_event))
-        .with_state(state)
 }
 
 #[derive(Debug, Deserialize)]
@@ -294,91 +283,19 @@ struct ReprocessVideoInput {
     transcriber_timeout_seconds: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
-struct ErrorEnvelope {
-    error: ErrorMessage,
-}
-
-#[derive(Debug, Serialize)]
-struct ErrorMessage {
-    message: String,
-}
-
-#[derive(Debug)]
-struct ResearchError {
-    status: StatusCode,
-    message: String,
-}
-
-impl ResearchError {
-    fn bad_request(message: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::BAD_REQUEST,
-            message: message.into(),
-        }
-    }
-
-    fn not_found(message: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::NOT_FOUND,
-            message: message.into(),
-        }
-    }
-
-    fn internal(error: impl std::fmt::Display) -> Self {
-        Self {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: error.to_string(),
-        }
-    }
-}
-
-impl IntoResponse for ResearchError {
-    fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(ErrorEnvelope {
-                error: ErrorMessage {
-                    message: self.message,
-                },
-            }),
-        )
-            .into_response()
-    }
-}
-
-async fn pool(state: &ResearchState) -> Result<sqlx::PgPool, ResearchError> {
-    let database_url = state
-        .database_url
-        .as_deref()
-        .ok_or_else(|| ResearchError::bad_request("DATABASE_URL is required."))?;
-    crate::db::connect(database_url)
-        .await
-        .map_err(ResearchError::internal)
-}
-
-fn database_url(state: &ResearchState) -> Result<String, ResearchError> {
-    state
-        .database_url
-        .clone()
-        .ok_or_else(|| ResearchError::bad_request("DATABASE_URL is required."))
-}
-
-async fn list_corpora(
-    State(state): State<ResearchState>,
-) -> Result<Json<Vec<Corpus>>, ResearchError> {
-    let pool = pool(&state).await?;
+async fn list_corpora(State(state): State<WebContext>) -> Result<Json<Vec<Corpus>>, ApiError> {
+    let pool = state.pool().await?;
     crate::corpora::list_corpora(&pool)
         .await
         .map(Json)
-        .map_err(ResearchError::internal)
+        .map_err(ApiError::internal)
 }
 
 async fn create_corpus(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     Json(input): Json<CreateCorpusInput>,
-) -> Result<(StatusCode, Json<Corpus>), ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<(StatusCode, Json<Corpus>), ApiError> {
+    let pool = state.pool().await?;
     let corpus = crate::corpora::create_corpus(
         &pool,
         CreateCorpusRequest {
@@ -388,71 +305,71 @@ async fn create_corpus(
         },
     )
     .await
-    .map_err(|error| ResearchError::bad_request(error.to_string()))?;
+    .map_err(|error| ApiError::bad_request(error.to_string()))?;
     Ok((StatusCode::CREATED, Json(corpus)))
 }
 
 async fn get_corpus(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
-) -> Result<Json<Corpus>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<Corpus>, ApiError> {
+    let pool = state.pool().await?;
     crate::corpora::get_corpus(&pool, corpus_id)
         .await
-        .map_err(ResearchError::internal)?
+        .map_err(ApiError::internal)?
         .map(Json)
-        .ok_or_else(|| ResearchError::not_found("Corpus not found."))
+        .ok_or_else(|| ApiError::not_found("Corpus not found."))
 }
 
 async fn list_sources(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
-) -> Result<Json<Vec<CorpusSourceSummary>>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<Vec<CorpusSourceSummary>>, ApiError> {
+    let pool = state.pool().await?;
     crate::corpora::list_corpus_sources(&pool, corpus_id)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 
 async fn list_channels(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
-) -> Result<Json<crate::corpora::CorpusChannelDirectory>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::corpora::CorpusChannelDirectory>, ApiError> {
+    let pool = state.pool().await?;
     crate::corpora::list_corpus_channels(&pool, corpus_id)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 
 async fn add_source(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
     Json(input): Json<AddCorpusSourceInput>,
-) -> Result<(StatusCode, Json<AddCorpusSourceReport>), ResearchError> {
+) -> Result<(StatusCode, Json<AddCorpusSourceReport>), ApiError> {
     let source_url = input.source_url.trim().to_string();
     if source_url.is_empty() {
-        return Err(ResearchError::bad_request("sourceUrl is required."));
+        return Err(ApiError::bad_request("sourceUrl is required."));
     }
-    let database_url = database_url(&state)?;
-    let pool = pool(&state).await?;
+    let database_url = state.database_url()?;
+    let pool = state.pool().await?;
     if crate::corpora::get_corpus(&pool, corpus_id)
         .await
-        .map_err(ResearchError::internal)?
+        .map_err(ApiError::internal)?
         .is_none()
     {
-        return Err(ResearchError::not_found("Corpus not found."));
+        return Err(ApiError::not_found("Corpus not found."));
     }
 
     let monitor = input.monitor.unwrap_or(true);
     let ingest_now = input.ingest_now.unwrap_or(true);
     let history = match input.history {
-        Some(history) => history.into_scope().map_err(ResearchError::bad_request)?,
+        Some(history) => history.into_scope().map_err(ApiError::bad_request)?,
         None => HistoryScope::Full,
     };
     if !monitor && !ingest_now {
-        return Err(ResearchError::bad_request(
+        return Err(ApiError::bad_request(
             "A non-monitored source must be ingested now so it can belong to the corpus.",
         ));
     }
@@ -495,21 +412,21 @@ async fn add_source(
             migrate: false,
         })
         .await
-        .map_err(ResearchError::internal)?;
+        .map_err(ApiError::internal)?;
         crate::source_monitor::wake();
         crate::corpora::link_source(&pool, corpus_id, subscription.id)
             .await
-            .map_err(map_corpus_error)?;
+            .map_err(ApiError::corpus)?;
 
         // The chosen history scope is applied in the background (1.10, 1.14); a `none` scope
         // still records the existing videos so monitoring only picks up later uploads.
         let backfill =
             crate::backfill::start_backfill(&pool, subscription.id, Some(corpus_id), history)
                 .await
-                .map_err(ResearchError::internal)?;
+                .map_err(ApiError::internal)?;
         let source = crate::corpora::list_corpus_sources(&pool, corpus_id)
             .await
-            .map_err(map_corpus_error)?
+            .map_err(ApiError::corpus)?
             .into_iter()
             .find(|source| source.id == subscription.id);
         return Ok((
@@ -543,12 +460,12 @@ async fn add_source(
         keep_media: false,
     })
     .await
-    .map_err(ResearchError::internal)?;
+    .map_err(ApiError::internal)?;
     for item in &report.items {
         if let Some(video_id) = item.video_id {
             crate::corpora::link_video(&pool, corpus_id, video_id)
                 .await
-                .map_err(map_corpus_error)?;
+                .map_err(ApiError::corpus)?;
         }
     }
     Ok((
@@ -563,39 +480,37 @@ async fn add_source(
 }
 
 async fn check_source(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id)): AxumPath<(Uuid, Uuid)>,
-) -> Result<Json<CheckSubscriptionsReport>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<CheckSubscriptionsReport>, ApiError> {
+    let pool = state.pool().await?;
     if !crate::corpora::source_belongs_to_corpus(&pool, corpus_id, source_id)
         .await
-        .map_err(ResearchError::internal)?
+        .map_err(ApiError::internal)?
     {
-        return Err(ResearchError::not_found(
-            "Source is not part of this corpus.",
-        ));
+        return Err(ApiError::not_found("Source is not part of this corpus."));
     }
     let report = check_subscriptions(CheckSubscriptionsRequest {
-        database_url: database_url(&state)?,
+        database_url: state.database_url()?,
         id: Some(source_id),
         include_disabled: true,
         migrate: false,
         dispatch: CheckDispatch::Enqueue,
     })
     .await
-    .map_err(ResearchError::internal)?;
+    .map_err(ApiError::internal)?;
     Ok(Json(report))
 }
 
 async fn set_source_enabled(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id)): AxumPath<(Uuid, Uuid)>,
     Json(input): Json<SetSourceEnabledInput>,
-) -> Result<StatusCode, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<StatusCode, ApiError> {
+    let pool = state.pool().await?;
     crate::corpora::set_source_enabled(&pool, corpus_id, source_id, input.enabled)
         .await
-        .map_err(map_corpus_error)?;
+        .map_err(ApiError::corpus)?;
     crate::source_monitor::wake();
     Ok(StatusCode::NO_CONTENT)
 }
@@ -607,17 +522,17 @@ struct SetSourceIntervalInput {
 }
 
 async fn set_source_interval(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id)): AxumPath<(Uuid, Uuid)>,
     Json(input): Json<SetSourceIntervalInput>,
-) -> Result<StatusCode, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<StatusCode, ApiError> {
+    let pool = state.pool().await?;
     require_source(&pool, corpus_id, source_id).await?;
     crate::subscriptions::validate_check_interval(input.interval_seconds)
-        .map_err(|error| ResearchError::bad_request(error.to_string()))?;
+        .map_err(|error| ApiError::bad_request(error.to_string()))?;
     crate::subscriptions::set_check_interval(&pool, source_id, input.interval_seconds)
         .await
-        .map_err(ResearchError::internal)?;
+        .map_err(ApiError::internal)?;
     crate::source_monitor::wake();
     Ok(StatusCode::NO_CONTENT)
 }
@@ -631,91 +546,86 @@ async fn require_source(
     pool: &sqlx::PgPool,
     corpus_id: Uuid,
     source_id: Uuid,
-) -> Result<(), ResearchError> {
+) -> Result<(), ApiError> {
     if crate::corpora::source_belongs_to_corpus(pool, corpus_id, source_id)
         .await
-        .map_err(ResearchError::internal)?
+        .map_err(ApiError::internal)?
     {
         Ok(())
     } else {
-        Err(ResearchError::not_found(
-            "Source is not part of this corpus.",
-        ))
+        Err(ApiError::not_found("Source is not part of this corpus."))
     }
 }
 
 async fn set_source_policy(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id)): AxumPath<(Uuid, Uuid)>,
     Json(input): Json<SetSourcePolicyInput>,
-) -> Result<StatusCode, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<StatusCode, ApiError> {
+    let pool = state.pool().await?;
     require_source(&pool, corpus_id, source_id).await?;
     crate::subscriptions::set_processing_policy(&pool, source_id, input.policy)
         .await
-        .map_err(ResearchError::internal)?;
+        .map_err(ApiError::internal)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_source_backfills(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id)): AxumPath<(Uuid, Uuid)>,
-) -> Result<Json<Vec<BackfillProgress>>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<Vec<BackfillProgress>>, ApiError> {
+    let pool = state.pool().await?;
     require_source(&pool, corpus_id, source_id).await?;
     crate::backfill::list_backfills(&pool, source_id)
         .await
         .map(Json)
-        .map_err(ResearchError::internal)
+        .map_err(ApiError::internal)
 }
 
 async fn list_source_backfill_entries(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id, backfill_id)): AxumPath<(Uuid, Uuid, Uuid)>,
-) -> Result<Json<Vec<BackfillEntry>>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<Vec<BackfillEntry>>, ApiError> {
+    let pool = state.pool().await?;
     require_source(&pool, corpus_id, source_id).await?;
     crate::backfill::list_backfill_entries(&pool, source_id, backfill_id)
         .await
         .map(Json)
-        .map_err(ResearchError::internal)
+        .map_err(ApiError::internal)
 }
 
 async fn control_source_backfill(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id, backfill_id, action)): AxumPath<(Uuid, Uuid, Uuid, String)>,
-) -> Result<Json<BackfillProgress>, ResearchError> {
+) -> Result<Json<BackfillProgress>, ApiError> {
     let action = match action.as_str() {
         "pause" => BackfillAction::Pause,
         "resume" => BackfillAction::Resume,
         "cancel" => BackfillAction::Cancel,
-        _ => return Err(ResearchError::not_found("Unknown backfill action.")),
+        _ => return Err(ApiError::not_found("Unknown backfill action.")),
     };
-    let pool = pool(&state).await?;
+    let pool = state.pool().await?;
     require_source(&pool, corpus_id, source_id).await?;
     crate::backfill::control_backfill(&pool, source_id, backfill_id, action)
         .await
         .map(Json)
         .map_err(|error| match error {
-            BackfillControlError::NotFound => ResearchError::not_found("Backfill not found."),
-            BackfillControlError::InvalidState { .. } => ResearchError {
-                status: StatusCode::CONFLICT,
-                message: error.to_string(),
-            },
-            BackfillControlError::Database(error) => ResearchError::internal(error),
+            BackfillControlError::NotFound => ApiError::not_found("Backfill not found."),
+            BackfillControlError::InvalidState { .. } => ApiError::conflict(error.to_string()),
+            BackfillControlError::Database(error) => ApiError::internal(error),
         })
 }
 
 async fn list_source_pending(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id)): AxumPath<(Uuid, Uuid)>,
-) -> Result<Json<Vec<PendingItem>>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<Vec<PendingItem>>, ApiError> {
+    let pool = state.pool().await?;
     require_source(&pool, corpus_id, source_id).await?;
     crate::subscriptions::list_pending_items(&pool, source_id)
         .await
         .map(Json)
-        .map_err(ResearchError::internal)
+        .map_err(ApiError::internal)
 }
 
 #[derive(Debug, Deserialize)]
@@ -725,17 +635,17 @@ struct ApprovePendingInput {
 }
 
 async fn approve_source_pending(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id)): AxumPath<(Uuid, Uuid)>,
     Json(input): Json<ApprovePendingInput>,
-) -> Result<Json<IngestReport>, ResearchError> {
+) -> Result<Json<IngestReport>, ApiError> {
     if input.source_urls.is_empty() {
-        return Err(ResearchError::bad_request("Select at least one video."));
+        return Err(ApiError::bad_request("Select at least one video."));
     }
-    let pool = pool(&state).await?;
+    let pool = state.pool().await?;
     require_source(&pool, corpus_id, source_id).await?;
     crate::subscriptions::approve_pending_items(
-        &database_url(&state)?,
+        &state.database_url()?,
         source_id,
         &input.source_urls,
     )
@@ -743,19 +653,19 @@ async fn approve_source_pending(
     .map(Json)
     .map_err(|error| {
         if error.to_string().contains("not awaiting review") {
-            ResearchError::bad_request(error.to_string())
+            ApiError::bad_request(error.to_string())
         } else {
-            ResearchError::internal(format!("{error:#}"))
+            ApiError::internal(format!("{error:#}"))
         }
     })
 }
 
 async fn list_videos(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
     Query(input): Query<ListCorpusVideosInput>,
-) -> Result<Json<Vec<CorpusVideoSummary>>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<Vec<CorpusVideoSummary>>, ApiError> {
+    let pool = state.pool().await?;
     let filter = crate::corpora::CorpusVideoFilter {
         label_id: input.label_id,
         source_id: input.source_id,
@@ -765,38 +675,38 @@ async fn list_videos(
     crate::corpora::list_corpus_videos(&pool, corpus_id, input.limit.unwrap_or(100), &filter)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 
 async fn inspect_video(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, video_id)): AxumPath<(Uuid, Uuid)>,
-) -> Result<Json<crate::video_inspection::VideoInspection>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::video_inspection::VideoInspection>, ApiError> {
+    let pool = state.pool().await?;
     crate::video_inspection::inspect_video(&pool, corpus_id, video_id)
         .await
-        .map_err(map_corpus_error)?
+        .map_err(ApiError::corpus)?
         .map(Json)
-        .ok_or_else(|| ResearchError::not_found("video is not part of this corpus"))
+        .ok_or_else(|| ApiError::not_found("video is not part of this corpus"))
 }
 
 async fn search_corpus(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
     Json(input): Json<SearchTranscriptsInput>,
-) -> Result<Json<SearchReport>, ResearchError> {
+) -> Result<Json<SearchReport>, ApiError> {
     if input.query.trim().is_empty() {
-        return Err(ResearchError::bad_request("query is required."));
+        return Err(ApiError::bad_request("query is required."));
     }
     if input.top_k <= 0 {
-        return Err(ResearchError::bad_request("topK must be positive."));
+        return Err(ApiError::bad_request("topK must be positive."));
     }
-    let pool = pool(&state).await?;
+    let pool = state.pool().await?;
     let allowed_video_ids = crate::corpora::corpus_video_ids(&pool, corpus_id)
         .await
-        .map_err(map_corpus_error)?;
+        .map_err(ApiError::corpus)?;
     let mut report = crate::search::search_corpus(SearchRequest {
-        database_url: database_url(&state)?,
+        database_url: state.database_url()?,
         query: input.query,
         top_k: input.top_k,
         mode: input.mode,
@@ -822,22 +732,14 @@ async fn search_corpus(
         speaker_label: None,
     })
     .await
-    .map_err(ResearchError::internal)?;
+    .map_err(ApiError::internal)?;
     // Without coverage an empty visible-text result would read as a confirmed negative.
     report.ocr_coverage = Some(
         crate::search::corpus_ocr_coverage(&pool, &allowed_video_ids)
             .await
-            .map_err(ResearchError::internal)?,
+            .map_err(ApiError::internal)?,
     );
     Ok(Json(report))
-}
-
-fn map_detector_error(error: DetectorError) -> ResearchError {
-    match error {
-        DetectorError::NotFound(message) => ResearchError::not_found(message),
-        DetectorError::Invalid(message) => ResearchError::bad_request(message),
-        DetectorError::Other(error) => ResearchError::internal(format!("{error:#}")),
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -846,35 +748,35 @@ struct DetectorSettingsInput {
 }
 
 async fn get_detector_profiles(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
-) -> Result<Json<CorpusDetectorProfiles>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<CorpusDetectorProfiles>, ApiError> {
+    let pool = state.pool().await?;
     crate::detectors::corpus_profiles(&pool, corpus_id)
         .await
         .map(Json)
-        .map_err(map_detector_error)
+        .map_err(ApiError::from)
 }
 
 async fn set_scope(
-    state: &ResearchState,
+    state: &WebContext,
     corpus_id: Uuid,
     scope: ScopeKind,
     scope_id: Uuid,
     settings: &[DetectorSetting],
-) -> Result<StatusCode, ResearchError> {
-    let pool = pool(state).await?;
+) -> Result<StatusCode, ApiError> {
+    let pool = state.pool().await?;
     crate::detectors::set_scope_settings(&pool, corpus_id, scope, scope_id, settings)
         .await
-        .map_err(map_detector_error)?;
+        .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn set_corpus_detectors(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
     Json(input): Json<DetectorSettingsInput>,
-) -> Result<StatusCode, ResearchError> {
+) -> Result<StatusCode, ApiError> {
     set_scope(
         &state,
         corpus_id,
@@ -886,10 +788,10 @@ async fn set_corpus_detectors(
 }
 
 async fn set_source_detectors(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id)): AxumPath<(Uuid, Uuid)>,
     Json(input): Json<DetectorSettingsInput>,
-) -> Result<StatusCode, ResearchError> {
+) -> Result<StatusCode, ApiError> {
     set_scope(
         &state,
         corpus_id,
@@ -901,10 +803,10 @@ async fn set_source_detectors(
 }
 
 async fn set_video_detectors(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, video_id)): AxumPath<(Uuid, Uuid)>,
     Json(input): Json<DetectorSettingsInput>,
-) -> Result<StatusCode, ResearchError> {
+) -> Result<StatusCode, ApiError> {
     set_scope(
         &state,
         corpus_id,
@@ -916,48 +818,48 @@ async fn set_video_detectors(
 }
 
 async fn get_video_plan(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, video_id)): AxumPath<(Uuid, Uuid)>,
-) -> Result<Json<VideoDetectorPlan>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<VideoDetectorPlan>, ApiError> {
+    let pool = state.pool().await?;
     crate::detectors::video_plan(&pool, corpus_id, video_id)
         .await
         .map(Json)
-        .map_err(map_detector_error)
+        .map_err(ApiError::from)
 }
 
 async fn get_processing_status(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, video_id)): AxumPath<(Uuid, Uuid)>,
-) -> Result<Json<crate::detector_status::VideoProcessingStatus>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::detector_status::VideoProcessingStatus>, ApiError> {
+    let pool = state.pool().await?;
     crate::detector_status::video_status(&pool, corpus_id, video_id)
         .await
         .map(Json)
-        .map_err(map_detector_error)
+        .map_err(ApiError::from)
 }
 
 async fn list_detector_attempts(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
     Query(filter): Query<crate::detector_status::AttemptFilter>,
-) -> Result<Json<Vec<crate::detector_status::AttemptSummary>>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<Vec<crate::detector_status::AttemptSummary>>, ApiError> {
+    let pool = state.pool().await?;
     crate::detector_status::list_attempts(&pool, corpus_id, &filter)
         .await
         .map(Json)
-        .map_err(map_detector_error)
+        .map_err(ApiError::from)
 }
 
 async fn get_detector_attempt(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, attempt_id)): AxumPath<(Uuid, Uuid)>,
-) -> Result<Json<crate::detector_status::AttemptDetail>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::detector_status::AttemptDetail>, ApiError> {
+    let pool = state.pool().await?;
     crate::detector_status::attempt_detail(&pool, corpus_id, attempt_id)
         .await
         .map(Json)
-        .map_err(map_detector_error)
+        .map_err(ApiError::from)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -970,13 +872,13 @@ struct RunPlanInput {
 }
 
 async fn run_video_plan(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, video_id)): AxumPath<(Uuid, Uuid)>,
     input: Option<Json<RunPlanInput>>,
-) -> Result<Json<PlanRunReport>, ResearchError> {
+) -> Result<Json<PlanRunReport>, ApiError> {
     let input = input.map(|Json(input)| input).unwrap_or_default();
     crate::detectors::run_video_plan(PlanRunRequest {
-        database_url: database_url(&state)?,
+        database_url: state.database_url()?,
         corpus_id,
         video_id,
         work_dir: PathBuf::from(
@@ -995,7 +897,7 @@ async fn run_video_plan(
     })
     .await
     .map(Json)
-    .map_err(map_detector_error)
+    .map_err(ApiError::from)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1005,16 +907,16 @@ struct EntityLookupInput {
 }
 
 async fn lookup_entities(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
     Query(input): Query<EntityLookupInput>,
-) -> Result<Json<EntityLookupReport>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<EntityLookupReport>, ApiError> {
+    let pool = state.pool().await?;
     let limit = input.limit.unwrap_or(50).clamp(1, 200);
     crate::entities::lookup_entities(&pool, corpus_id, input.q.as_deref().unwrap_or(""), limit)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1025,164 +927,145 @@ struct EntityOccurrencesInput {
 }
 
 async fn entity_occurrences(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
     Query(input): Query<EntityOccurrencesInput>,
-) -> Result<Json<EntityOccurrencesReport>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<EntityOccurrencesReport>, ApiError> {
+    let pool = state.pool().await?;
     crate::entities::entity_occurrences(&pool, corpus_id, &input.entity_type, &input.entity_key)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 
 async fn get_face_matches(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus): AxumPath<Uuid>,
-) -> Result<Json<crate::face_matching::FaceMatchReview>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::face_matching::FaceMatchReview>, ApiError> {
+    let pool = state.pool().await?;
     crate::face_matching::review_face_matches(&pool, corpus)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 async fn run_face_matches(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus): AxumPath<Uuid>,
-) -> Result<Json<crate::face_matching::FaceMatchReview>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::face_matching::FaceMatchReview>, ApiError> {
+    let pool = state.pool().await?;
     let report = crate::face_matching::match_corpus_faces(&pool, corpus)
         .await
-        .map_err(map_corpus_error)?;
+        .map_err(ApiError::corpus)?;
     crate::person_names::infer_person_names(&pool, corpus)
         .await
-        .map_err(map_corpus_error)?;
+        .map_err(ApiError::corpus)?;
     Ok(Json(report))
 }
 
 async fn get_person_names(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus): AxumPath<Uuid>,
-) -> Result<Json<crate::person_names::PersonNamesReport>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::person_names::PersonNamesReport>, ApiError> {
+    let pool = state.pool().await?;
     crate::person_names::review_person_names(&pool, corpus)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 async fn run_person_names(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus): AxumPath<Uuid>,
-) -> Result<Json<crate::person_names::PersonNamesReport>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::person_names::PersonNamesReport>, ApiError> {
+    let pool = state.pool().await?;
     crate::person_names::infer_person_names(&pool, corpus)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 async fn correct_person_name(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus): AxumPath<Uuid>,
     Json(input): Json<crate::person_names::NameCorrectionRequest>,
-) -> Result<Json<crate::person_names::PersonNamesReport>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::person_names::PersonNamesReport>, ApiError> {
+    let pool = state.pool().await?;
     crate::person_names::correct_person_name(&pool, corpus, input)
         .await
         .map(Json)
-        .map_err(|error| {
-            if error.is::<crate::person_names::NameCorrectionInputError>() {
-                ResearchError::bad_request(error.to_string())
-            } else {
-                map_corpus_error(error)
-            }
-        })
+        .map_err(ApiError::correction::<crate::person_names::NameCorrectionInputError>)
 }
 async fn correct_face_matches(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus): AxumPath<Uuid>,
     Json(input): Json<crate::face_matching::FaceCorrectionRequest>,
-) -> Result<Json<crate::face_matching::FaceMatchReview>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::face_matching::FaceMatchReview>, ApiError> {
+    let pool = state.pool().await?;
     crate::face_matching::correct_face_matches(&pool, corpus, input)
         .await
         .map(Json)
-        .map_err(|error| {
-            if error.is::<crate::face_matching::CorrectionInputError>() {
-                ResearchError::bad_request(error.to_string())
-            } else {
-                map_corpus_error(error)
-            }
-        })
+        .map_err(ApiError::correction::<crate::face_matching::CorrectionInputError>)
 }
 
-type VoiceReview = Result<Json<crate::voice_matching::VoiceMatchReview>, ResearchError>;
-fn map_voice_error(error: anyhow::Error) -> ResearchError {
-    if error.is::<crate::voice_matching::VoiceCorrectionInputError>() {
-        ResearchError::bad_request(error.to_string())
-    } else {
-        map_corpus_error(error)
-    }
-}
+type VoiceReview = Result<Json<crate::voice_matching::VoiceMatchReview>, ApiError>;
 async fn get_voice_matches(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus): AxumPath<Uuid>,
 ) -> VoiceReview {
-    let pool = pool(&state).await?;
+    let pool = state.pool().await?;
     crate::voice_matching::review_voice_matches(&pool, corpus)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 async fn run_voice_matches(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus): AxumPath<Uuid>,
 ) -> VoiceReview {
-    let pool = pool(&state).await?;
+    let pool = state.pool().await?;
     let report = crate::voice_matching::match_corpus_voices(&pool, corpus)
         .await
-        .map_err(map_corpus_error)?;
+        .map_err(ApiError::corpus)?;
     // Voice people can now take names from spoken self-introductions.
     crate::person_names::infer_person_names(&pool, corpus)
         .await
-        .map_err(map_corpus_error)?;
+        .map_err(ApiError::corpus)?;
     Ok(Json(report))
 }
 async fn correct_voice_matches(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus): AxumPath<Uuid>,
     Json(input): Json<crate::voice_matching::VoiceCorrectionRequest>,
 ) -> VoiceReview {
-    let pool = pool(&state).await?;
+    let pool = state.pool().await?;
     crate::voice_matching::correct_voice_matches(&pool, corpus, input)
         .await
         .map(Json)
-        .map_err(map_voice_error)
+        .map_err(ApiError::correction::<crate::voice_matching::VoiceCorrectionInputError>)
 }
 async fn review_face_voice_link(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus): AxumPath<Uuid>,
     Json(input): Json<crate::voice_matching::FaceLinkRequest>,
 ) -> VoiceReview {
-    let pool = pool(&state).await?;
+    let pool = state.pool().await?;
     let report = crate::voice_matching::review_face_voice_link(&pool, corpus, input)
         .await
-        .map_err(map_voice_error)?;
+        .map_err(ApiError::correction::<crate::voice_matching::VoiceCorrectionInputError>)?;
     // A confirmed link merges two people, whose names are then recomputed together.
     crate::person_names::infer_person_names(&pool, corpus)
         .await
-        .map_err(map_corpus_error)?;
+        .map_err(ApiError::corpus)?;
     Ok(Json(report))
 }
 
 async fn person_occurrences(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, person_id)): AxumPath<(Uuid, Uuid)>,
-) -> Result<Json<PersonOccurrencesReport>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<PersonOccurrencesReport>, ApiError> {
+    let pool = state.pool().await?;
     crate::entities::person_occurrences(&pool, corpus_id, person_id)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1193,12 +1076,12 @@ struct ExtractEntitiesInput {
 }
 
 async fn extract_entities(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
     input: Option<Json<ExtractEntitiesInput>>,
-) -> Result<Json<EntityExtractionReport>, ResearchError> {
+) -> Result<Json<EntityExtractionReport>, ApiError> {
     let input = input.map(|Json(input)| input).unwrap_or_default();
-    let pool = pool(&state).await?;
+    let pool = state.pool().await?;
     let model_dir = PathBuf::from(
         input
             .model_dir
@@ -1211,45 +1094,43 @@ async fn extract_entities(
         input.allow_download.unwrap_or(true),
     )
     .await
-    .map_err(map_corpus_error)?;
+    .map_err(ApiError::corpus)?;
     crate::person_names::infer_person_names(&pool, corpus_id)
         .await
-        .map_err(map_corpus_error)?;
+        .map_err(ApiError::corpus)?;
     // Event claim suggestions name the participants and places these mentions link to.
     crate::event_extraction::extract_corpus_event_claims(&pool, corpus_id)
         .await
-        .map_err(map_corpus_error)?;
+        .map_err(ApiError::corpus)?;
     Ok(Json(report))
 }
 
 async fn reprocess_video(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, video_id)): AxumPath<(Uuid, Uuid)>,
     Json(input): Json<ReprocessVideoInput>,
-) -> Result<Json<ReprocessReport>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<ReprocessReport>, ApiError> {
+    let pool = state.pool().await?;
     let allowed_video_ids = crate::corpora::corpus_video_ids(&pool, corpus_id)
         .await
-        .map_err(map_corpus_error)?;
+        .map_err(ApiError::corpus)?;
     if !allowed_video_ids.contains(&video_id) {
-        return Err(ResearchError::not_found(
-            "Video is not part of this corpus.",
-        ));
+        return Err(ApiError::not_found("Video is not part of this corpus."));
     }
     let status = crate::detector_status::video_status(&pool, corpus_id, video_id)
         .await
-        .map_err(map_detector_error)?;
+        .map_err(ApiError::from)?;
     if status
         .stages
         .iter()
         .any(|s| matches!(s.state, crate::detector_status::StageState::AwaitingReview))
     {
-        return Err(ResearchError::bad_request(
+        return Err(ApiError::bad_request(
             "Approve this video in its source before reprocessing.",
         ));
     }
     crate::reprocessing::reprocess_video(ReprocessRequest {
-        database_url: database_url(&state)?,
+        database_url: state.database_url()?,
         video_id,
         stage: input.stage,
         work_dir: PathBuf::from(
@@ -1266,7 +1147,7 @@ async fn reprocess_video(
     })
     .await
     .map(Json)
-    .map_err(ResearchError::internal)
+    .map_err(ApiError::internal)
 }
 
 fn normalized_languages(languages: Option<Vec<String>>) -> Vec<String> {
@@ -1291,10 +1172,10 @@ fn subscription_source(kind: SubscriptionSourceKind, url: String) -> CorpusSourc
 }
 
 async fn list_labels(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
-) -> Result<Json<Vec<CorpusLabel>>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<Vec<CorpusLabel>>, ApiError> {
+    let pool = state.pool().await?;
     crate::corpora::list_labels(&pool, corpus_id)
         .await
         .map(Json)
@@ -1302,11 +1183,11 @@ async fn list_labels(
 }
 
 async fn create_label(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
     Json(input): Json<LabelNameInput>,
-) -> Result<(StatusCode, Json<CorpusLabel>), ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<(StatusCode, Json<CorpusLabel>), ApiError> {
+    let pool = state.pool().await?;
     crate::corpora::create_label(&pool, corpus_id, &input.name)
         .await
         .map(|label| (StatusCode::CREATED, Json(label)))
@@ -1314,11 +1195,11 @@ async fn create_label(
 }
 
 async fn rename_label(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, label_id)): AxumPath<(Uuid, Uuid)>,
     Json(input): Json<LabelNameInput>,
-) -> Result<Json<CorpusLabel>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<CorpusLabel>, ApiError> {
+    let pool = state.pool().await?;
     crate::corpora::rename_label(&pool, corpus_id, label_id, &input.name)
         .await
         .map(Json)
@@ -1326,10 +1207,10 @@ async fn rename_label(
 }
 
 async fn delete_label(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, label_id)): AxumPath<(Uuid, Uuid)>,
-) -> Result<StatusCode, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<StatusCode, ApiError> {
+    let pool = state.pool().await?;
     crate::corpora::delete_label(&pool, corpus_id, label_id)
         .await
         .map_err(map_label_error)?;
@@ -1337,27 +1218,27 @@ async fn delete_label(
 }
 
 async fn assign_source_label(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id, label_id)): AxumPath<(Uuid, Uuid, Uuid)>,
-) -> Result<StatusCode, ResearchError> {
+) -> Result<StatusCode, ApiError> {
     set_source_label(state, corpus_id, source_id, label_id, true).await
 }
 
 async fn remove_source_label(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, source_id, label_id)): AxumPath<(Uuid, Uuid, Uuid)>,
-) -> Result<StatusCode, ResearchError> {
+) -> Result<StatusCode, ApiError> {
     set_source_label(state, corpus_id, source_id, label_id, false).await
 }
 
 async fn set_source_label(
-    state: ResearchState,
+    state: WebContext,
     corpus_id: Uuid,
     source_id: Uuid,
     label_id: Uuid,
     assigned: bool,
-) -> Result<StatusCode, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<StatusCode, ApiError> {
+    let pool = state.pool().await?;
     crate::corpora::set_source_label(&pool, corpus_id, source_id, label_id, assigned)
         .await
         .map_err(map_label_error)?;
@@ -1365,42 +1246,41 @@ async fn set_source_label(
 }
 
 async fn assign_video_label(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, video_id, label_id)): AxumPath<(Uuid, Uuid, Uuid)>,
-) -> Result<StatusCode, ResearchError> {
+) -> Result<StatusCode, ApiError> {
     set_video_label(state, corpus_id, video_id, label_id, true).await
 }
 
 async fn remove_video_label(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath((corpus_id, video_id, label_id)): AxumPath<(Uuid, Uuid, Uuid)>,
-) -> Result<StatusCode, ResearchError> {
+) -> Result<StatusCode, ApiError> {
     set_video_label(state, corpus_id, video_id, label_id, false).await
 }
 
 async fn set_video_label(
-    state: ResearchState,
+    state: WebContext,
     corpus_id: Uuid,
     video_id: Uuid,
     label_id: Uuid,
     assigned: bool,
-) -> Result<StatusCode, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<StatusCode, ApiError> {
+    let pool = state.pool().await?;
     crate::corpora::set_video_label(&pool, corpus_id, video_id, label_id, assigned)
         .await
         .map_err(map_label_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn map_label_error(error: LabelError) -> ResearchError {
+fn map_label_error(error: LabelError) -> ApiError {
     match error {
-        LabelError::NotFound(message) => ResearchError::not_found(capitalize(&message)),
-        LabelError::BlankName => ResearchError::bad_request("Label name must not be blank."),
-        LabelError::DuplicateName(name) => ResearchError {
-            status: StatusCode::CONFLICT,
-            message: format!("A label named \"{name}\" already exists in this corpus."),
-        },
-        LabelError::Database(error) => ResearchError::internal(error),
+        LabelError::NotFound(message) => ApiError::not_found(capitalize(&message)),
+        LabelError::BlankName => ApiError::bad_request("Label name must not be blank."),
+        LabelError::DuplicateName(name) => ApiError::conflict(format!(
+            "A label named \"{name}\" already exists in this corpus."
+        )),
+        LabelError::Database(error) => ApiError::internal(error),
     }
 }
 
@@ -1423,10 +1303,10 @@ struct IdentityListInput {
 }
 
 async fn list_identities(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     Query(input): Query<IdentityListInput>,
-) -> Result<Json<Vec<crate::identities::IdentitySummary>>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<Vec<crate::identities::IdentitySummary>>, ApiError> {
+    let pool = state.pool().await?;
     let filter = crate::identities::IdentityFilter {
         kind: input.kind,
         entity_type: input.entity_type.filter(|t| !t.is_empty()),
@@ -1438,17 +1318,17 @@ async fn list_identities(
     crate::identities::list_identities(&pool, &filter)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 
 async fn resolve_identities(
-    State(state): State<ResearchState>,
-) -> Result<Json<crate::identities::ResolutionReport>, ResearchError> {
-    let pool = pool(&state).await?;
+    State(state): State<WebContext>,
+) -> Result<Json<crate::identities::ResolutionReport>, ApiError> {
+    let pool = state.pool().await?;
     crate::identities::resolve_identities(&pool)
         .await
         .map(Json)
-        .map_err(map_corpus_error)
+        .map_err(ApiError::corpus)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1458,34 +1338,28 @@ struct IdentityProfileInput {
 }
 
 async fn identity_profile(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(identity_id): AxumPath<Uuid>,
     Query(input): Query<IdentityProfileInput>,
-) -> Result<Json<crate::identities::IdentityProfile>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::identities::IdentityProfile>, ApiError> {
+    let pool = state.pool().await?;
     crate::identities::identity_profile(&pool, identity_id, input.corpus_id)
         .await
-        .map_err(map_corpus_error)?
+        .map_err(ApiError::corpus)?
         .map(Json)
-        .ok_or_else(|| ResearchError::not_found("identity not found"))
+        .ok_or_else(|| ApiError::not_found("identity not found"))
 }
 
 async fn correct_identity(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(identity_id): AxumPath<Uuid>,
     Json(input): Json<crate::identities::IdentityCorrectionRequest>,
-) -> Result<Json<crate::identities::IdentityCorrectionReport>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::identities::IdentityCorrectionReport>, ApiError> {
+    let pool = state.pool().await?;
     crate::identities::correct_identity(&pool, identity_id, input)
         .await
         .map(Json)
-        .map_err(|error| {
-            if error.is::<crate::identities::IdentityCorrectionInputError>() {
-                ResearchError::bad_request(error.to_string())
-            } else {
-                map_corpus_error(error)
-            }
-        })
+        .map_err(ApiError::correction::<crate::identities::IdentityCorrectionInputError>)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1496,19 +1370,11 @@ struct EventListInput {
     limit: Option<i64>,
 }
 
-fn map_event_error(error: anyhow::Error) -> ResearchError {
-    if error.is::<crate::events::EventInputError>() {
-        ResearchError::bad_request(error.to_string())
-    } else {
-        map_corpus_error(error)
-    }
-}
-
 async fn list_events(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     Query(input): Query<EventListInput>,
-) -> Result<Json<Vec<crate::events::EventSummary>>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<Vec<crate::events::EventSummary>>, ApiError> {
+    let pool = state.pool().await?;
     let filter = crate::events::EventFilter {
         corpus: input.corpus_id,
         query: input.q.unwrap_or_default(),
@@ -1518,7 +1384,7 @@ async fn list_events(
     crate::events::list_events(&pool, &filter)
         .await
         .map(Json)
-        .map_err(map_event_error)
+        .map_err(ApiError::correction::<crate::events::EventInputError>)
 }
 
 #[derive(Debug, Serialize)]
@@ -1528,51 +1394,51 @@ struct CreatedId {
 }
 
 async fn create_event(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     Json(input): Json<crate::events::CreateEventRequest>,
-) -> Result<Json<CreatedId>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<CreatedId>, ApiError> {
+    let pool = state.pool().await?;
     crate::events::create_event(&pool, input)
         .await
         .map(|id| Json(CreatedId { id }))
-        .map_err(map_event_error)
+        .map_err(ApiError::correction::<crate::events::EventInputError>)
 }
 
 async fn event_profile(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(event_id): AxumPath<Uuid>,
     Query(input): Query<IdentityProfileInput>,
-) -> Result<Json<crate::events::EventProfile>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::events::EventProfile>, ApiError> {
+    let pool = state.pool().await?;
     crate::events::event_profile(&pool, event_id, input.corpus_id)
         .await
-        .map_err(map_event_error)?
+        .map_err(ApiError::correction::<crate::events::EventInputError>)?
         .map(Json)
-        .ok_or_else(|| ResearchError::not_found("event not found"))
+        .ok_or_else(|| ApiError::not_found("event not found"))
 }
 
 async fn add_event_claim(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(event_id): AxumPath<Uuid>,
     Json(input): Json<crate::events::ClaimInput>,
-) -> Result<Json<CreatedId>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<CreatedId>, ApiError> {
+    let pool = state.pool().await?;
     crate::events::add_claim(&pool, event_id, input)
         .await
         .map(|id| Json(CreatedId { id }))
-        .map_err(map_event_error)
+        .map_err(ApiError::correction::<crate::events::EventInputError>)
 }
 
 async fn correct_event(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(event_id): AxumPath<Uuid>,
     Json(input): Json<crate::events::EventCorrectionRequest>,
-) -> Result<Json<crate::events::EventCorrectionReport>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::events::EventCorrectionReport>, ApiError> {
+    let pool = state.pool().await?;
     crate::events::correct_event(&pool, event_id, input)
         .await
         .map(Json)
-        .map_err(map_event_error)
+        .map_err(ApiError::correction::<crate::events::EventInputError>)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1584,10 +1450,10 @@ struct HistoricalTimelineInput {
 }
 
 async fn historical_timeline(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     Query(input): Query<HistoricalTimelineInput>,
-) -> Result<Json<crate::events::HistoricalTimeline>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::events::HistoricalTimeline>, ApiError> {
+    let pool = state.pool().await?;
     let filter = crate::events::TimelineFilter {
         corpus: input.corpus_id,
         identity: input.identity_id,
@@ -1596,30 +1462,19 @@ async fn historical_timeline(
     crate::events::historical_timeline(&pool, &filter)
         .await
         .map(Json)
-        .map_err(map_event_error)
+        .map_err(ApiError::correction::<crate::events::EventInputError>)
 }
 
 async fn extract_event_claims(
-    State(state): State<ResearchState>,
+    State(state): State<WebContext>,
     AxumPath(corpus_id): AxumPath<Uuid>,
-) -> Result<Json<crate::event_extraction::EventClaimExtractionReport>, ResearchError> {
-    let pool = pool(&state).await?;
+) -> Result<Json<crate::event_extraction::EventClaimExtractionReport>, ApiError> {
+    let pool = state.pool().await?;
     crate::event_extraction::extract_corpus_event_claims(&pool, corpus_id)
         .await
         .map(Json)
-        .map_err(map_event_error)
+        .map_err(ApiError::correction::<crate::events::EventInputError>)
 }
-
-fn map_corpus_error(error: anyhow::Error) -> ResearchError {
-    if error.to_string().contains("not found") || error.to_string().contains("not part") {
-        ResearchError::not_found(error.to_string())
-    } else {
-        ResearchError::internal(error)
-    }
-}
-
-#[allow(dead_code)]
-fn _assert_send_sync(_: IpAddr) {}
 
 #[cfg(test)]
 mod tests {

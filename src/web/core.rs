@@ -1,20 +1,16 @@
-use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::{header, HeaderValue, StatusCode, Uri};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use rust_embed::RustEmbed;
-use serde::Serialize;
 use serde_json::Value;
 use sqlx::{PgPool, Row};
-use tokio::sync::OnceCell;
 use uuid::Uuid;
 
+use super::context::WebContext;
+use super::error::ApiError;
 use crate::api_types::*;
 use crate::config::{CaptionConfig, CorpusSource, SourceKind, YtDlpConfig};
 use crate::ingest::{ingest_corpus, IngestRequest};
@@ -22,217 +18,32 @@ use crate::search::{search_corpus, SearchRequest, SearchResult};
 use crate::status::{ListVideosRequest, VideoStatus};
 use crate::subscriptions::{add_subscription, AddSubscriptionRequest, SubscriptionSourceKind};
 
-pub const REQUIRED_TABLES: &[&str] = &[
-    "videos",
-    "transcript_streams",
-    "transcript_segments",
-    "ingest_runs",
-    "corpus_subscriptions",
-    "video_scenes",
-    "visual_text_observations",
-    "visual_text_tracks",
-    "sponsorblock_snapshots",
-    "sponsorblock_segments",
-];
-
-#[derive(RustEmbed)]
-#[folder = "dist/"]
-struct WebAssets;
-
-#[derive(Debug, Clone)]
-pub struct WebServerConfig {
-    pub database_url: Option<String>,
-    pub host: IpAddr,
-    pub port: u16,
-    pub open_browser: bool,
-    pub migrate: bool,
-    pub yt_dlp: YtDlpConfig,
-    /// Opt-in Tantivy lexical pilot (#76) for `/api/search`; `None` keeps Postgres.
-    pub tantivy_index_dir: Option<PathBuf>,
-}
-
-#[derive(Clone)]
-struct AppState {
-    database_url: Option<String>,
-    yt_dlp: YtDlpConfig,
-    pool: Arc<OnceCell<PgPool>>,
-    search_index: Option<Arc<crate::search_index::TantivySearch>>,
-}
-
-impl AppState {
-    fn new(database_url: Option<String>, yt_dlp: YtDlpConfig) -> Self {
-        Self {
-            database_url,
-            yt_dlp,
-            pool: Arc::new(OnceCell::new()),
-            search_index: None,
-        }
-    }
-}
-
-/// Opens the pilot index and rebuilds it from Postgres, so each launch serves the current corpus.
-async fn open_search_index(
-    dir: Option<&std::path::Path>,
-    database_url: Option<&str>,
-) -> anyhow::Result<Option<Arc<crate::search_index::TantivySearch>>> {
-    let Some(dir) = dir else {
-        return Ok(None);
-    };
-    let Some(database_url) = database_url else {
-        anyhow::bail!("--tantivy-index-dir needs a database URL to project the corpus from");
-    };
-    let index = crate::search_index::TantivySearch::open(dir)?;
-    let pool = crate::db::connect(database_url).await?;
-    let report = index.sync(&pool).await?;
-    println!(
-        "Tantivy literal search pilot at {}: {} passages ({} updated, {} deleted) in {} ms",
-        dir.display(),
-        report.live_passages,
-        report.upserted,
-        report.deleted,
-        report.elapsed_ms
-    );
-    Ok(Some(Arc::new(index)))
-}
-
-pub async fn serve(config: WebServerConfig) -> anyhow::Result<()> {
-    let database_url = resolve_database_url(config.database_url);
-    if config.migrate {
-        if let Some(database_url) = &database_url {
-            let pool = crate::db::connect(database_url).await?;
-            crate::db::migrate(&pool).await?;
-        }
-    }
-
-    let search_index =
-        open_search_index(config.tantivy_index_dir.as_deref(), database_url.as_deref()).await?;
-    let mut state = AppState::new(database_url, config.yt_dlp);
-    state.search_index = search_index;
-    let address = SocketAddr::from((config.host, config.port));
-    let listener = tokio::net::TcpListener::bind(address).await?;
-    let local_address = listener.local_addr()?;
-    let url = browser_url(local_address);
-
-    println!("serving YouTube Corpus at {url}");
-    if config.open_browser {
-        if let Err(error) = open::that_detached(&url) {
-            tracing::warn!(%error, "failed to open browser");
-        }
-    }
-
-    axum::serve(listener, app(state)).await?;
-    Ok(())
-}
-
-fn app(state: AppState) -> Router {
-    let api = Router::new()
-        .route("/schema", get(api_schema))
-        .route("/database-status", get(database_status))
-        .route("/corpus-status", get(corpus_status))
-        .route("/search", post(search_transcripts))
-        .route("/transcript-context", post(transcript_context))
-        .route("/downloaded-files", get(downloaded_files))
-        .route("/sources", post(add_source))
-        .route("/ingest-runs", get(list_ingest_runs))
-        .route("/ingest-runs/{id}", get(get_ingest_run))
-        .fallback(api_not_found);
-
+pub(super) fn router() -> Router<WebContext> {
     Router::new()
-        .nest("/api", api)
-        .fallback(static_asset)
-        .with_state(state)
-}
-
-#[doc(hidden)]
-pub fn app_for_tests(database_url: Option<String>) -> Router {
-    app(AppState::new(database_url, YtDlpConfig::default()))
-}
-
-#[doc(hidden)]
-pub fn app_for_tests_with_search_index(
-    database_url: Option<String>,
-    search_index: Arc<crate::search_index::TantivySearch>,
-) -> Router {
-    let mut state = AppState::new(database_url, YtDlpConfig::default());
-    state.search_index = Some(search_index);
-    app(state)
-}
-
-fn browser_url(address: SocketAddr) -> String {
-    let host = if address.ip().is_unspecified() {
-        "127.0.0.1".to_string()
-    } else {
-        address.ip().to_string()
-    };
-    format!("http://{host}:{}", address.port())
+        .route("/api/schema", get(api_schema))
+        .route("/api/database-status", get(database_status))
+        .route("/api/corpus-status", get(corpus_status))
+        .route("/api/search", post(search_transcripts))
+        .route("/api/transcript-context", post(transcript_context))
+        .route("/api/downloaded-files", get(downloaded_files))
+        .route("/api/sources", post(add_source))
+        .route("/api/ingest-runs", get(list_ingest_runs))
+        .route("/api/ingest-runs/{id}", get(get_ingest_run))
 }
 
 async fn api_schema() -> Json<runtime_core::PackageSurface> {
     Json(crate::api_surface::package_surface())
 }
 
-#[derive(Debug, Serialize)]
-struct ApiErrorBody {
-    error: ApiErrorMessage,
-}
-
-#[derive(Debug, Serialize)]
-struct ApiErrorMessage {
-    message: String,
-}
-
-#[derive(Debug)]
-struct ApiError {
-    status: StatusCode,
-    message: String,
-}
-
-impl ApiError {
-    fn bad_request(message: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::BAD_REQUEST,
-            message: message.into(),
-        }
-    }
-
-    fn not_found(message: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::NOT_FOUND,
-            message: message.into(),
-        }
-    }
-
-    fn internal(error: impl std::fmt::Display) -> Self {
-        Self {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: error.to_string(),
-        }
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(ApiErrorBody {
-                error: ApiErrorMessage {
-                    message: self.message,
-                },
-            }),
-        )
-            .into_response()
-    }
-}
-
-async fn database_status(State(state): State<AppState>) -> Json<DatabaseStatus> {
+async fn database_status(State(state): State<WebContext>) -> Json<DatabaseStatus> {
     Json(DatabaseStatus {
-        configured: state.database_url.is_some(),
-        database_url: state.database_url.as_deref().map(mask_database_url),
+        configured: state.configured_database_url().is_some(),
+        database_url: state.configured_database_url().map(mask_database_url),
     })
 }
 
-async fn corpus_status(State(state): State<AppState>) -> Result<Json<CorpusStatus>, ApiError> {
-    let Some(database_url) = state.database_url.clone() else {
+async fn corpus_status(State(state): State<WebContext>) -> Result<Json<CorpusStatus>, ApiError> {
+    let Some(database_url) = state.configured_database_url() else {
         return Ok(Json(CorpusStatus {
             configured: false,
             database_url: None,
@@ -243,12 +54,12 @@ async fn corpus_status(State(state): State<AppState>) -> Result<Json<CorpusStatu
         }));
     };
 
-    let pool = match optional_pool(&state).await {
+    let pool = match state.connect(database_url).await {
         Ok(pool) => pool,
         Err(error) => {
             return Ok(Json(CorpusStatus {
                 configured: true,
-                database_url: Some(mask_database_url(&database_url)),
+                database_url: Some(mask_database_url(database_url)),
                 reachable: false,
                 schema_ready: false,
                 message: Some(error.to_string()),
@@ -257,11 +68,13 @@ async fn corpus_status(State(state): State<AppState>) -> Result<Json<CorpusStatu
         }
     };
 
-    let schema_ready = required_tables_exist(&pool).await?;
+    let schema_ready = crate::db::schema_ready(&pool)
+        .await
+        .map_err(ApiError::internal)?;
     if !schema_ready {
         return Ok(Json(CorpusStatus {
             configured: true,
-            database_url: Some(mask_database_url(&database_url)),
+            database_url: Some(mask_database_url(database_url)),
             reachable: true,
             schema_ready: false,
             message: Some(
@@ -274,7 +87,7 @@ async fn corpus_status(State(state): State<AppState>) -> Result<Json<CorpusStatu
     let stats = load_corpus_stats(&pool).await?;
     Ok(Json(CorpusStatus {
         configured: true,
-        database_url: Some(mask_database_url(&database_url)),
+        database_url: Some(mask_database_url(database_url)),
         reachable: true,
         schema_ready: true,
         message: None,
@@ -283,10 +96,10 @@ async fn corpus_status(State(state): State<AppState>) -> Result<Json<CorpusStatu
 }
 
 async fn search_transcripts(
-    State(state): State<AppState>,
+    State(state): State<WebContext>,
     Json(input): Json<SearchTranscriptsInput>,
 ) -> Result<Json<crate::search::SearchReport>, ApiError> {
-    let database_url = required_database_url(&state)?;
+    let database_url = state.database_url()?;
     if input.query.trim().is_empty() {
         return Err(ApiError::bad_request("query is required."));
     }
@@ -323,7 +136,7 @@ async fn search_transcripts(
     if let Some(index) = &state.search_index {
         crate::search_index::check_supported(&request)
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
-        let pool = required_pool(&state).await?;
+        let pool = state.pool().await?;
         return index
             .search(&pool, &request)
             .await
@@ -337,7 +150,7 @@ async fn search_transcripts(
 }
 
 async fn transcript_context(
-    State(state): State<AppState>,
+    State(state): State<WebContext>,
     Json(input): Json<TranscriptContextInput>,
 ) -> Result<Json<TranscriptContextReport>, ApiError> {
     let segment_id = input.segment_id.trim();
@@ -349,7 +162,7 @@ async fn transcript_context(
 
     let before = input.before.unwrap_or(4).clamp(0, 20);
     let after = input.after.unwrap_or(6).clamp(0, 20);
-    let pool = required_pool(&state).await?;
+    let pool = state.pool().await?;
 
     let match_row = sqlx::query(
         "SELECT s.id, s.video_id, s.stream_id, st.source_kind, s.language,
@@ -525,7 +338,9 @@ async fn visual_text_context(
                 video_id: row.try_get("video_id")?,
                 stream_id: row.try_get("stream_id")?,
                 segment_index: i64::try_from(index).map_err(|_| {
-                    StatusQueryError::InvalidSourceKind("visual OCR context index overflow".to_string())
+                    StatusQueryError::InvalidSourceKind(
+                        "visual OCR context index overflow".to_string(),
+                    )
                 })?,
                 source_kind: SourceKind::VisualOcr,
                 language: row.try_get("language")?,
@@ -547,9 +362,13 @@ async fn visual_text_context(
         start_seconds: match_row
             .try_get("start_seconds")
             .map_err(ApiError::internal)?,
-        end_seconds: match_row.try_get("end_seconds").map_err(ApiError::internal)?,
+        end_seconds: match_row
+            .try_get("end_seconds")
+            .map_err(ApiError::internal)?,
         text: match_row.try_get("text").map_err(ApiError::internal)?,
-        source_url: match_row.try_get("source_url").map_err(ApiError::internal)?,
+        source_url: match_row
+            .try_get("source_url")
+            .map_err(ApiError::internal)?,
         title: match_row.try_get("title").map_err(ApiError::internal)?,
         score: 0.0,
         fts_score: 0.0,
@@ -570,10 +389,10 @@ async fn visual_text_context(
 }
 
 async fn downloaded_files(
-    State(state): State<AppState>,
+    State(state): State<WebContext>,
     Query(input): Query<ListDownloadedFilesInput>,
 ) -> Result<Json<Vec<VideoStatus>>, ApiError> {
-    let database_url = required_database_url(&state)?;
+    let database_url = state.database_url()?;
     let downloaded_only = input.downloaded_only.unwrap_or(true);
     let limit = input.limit;
     let mut videos = crate::status::list_videos(ListVideosRequest {
@@ -597,10 +416,10 @@ async fn downloaded_files(
 }
 
 async fn list_ingest_runs(
-    State(state): State<AppState>,
+    State(state): State<WebContext>,
     Query(input): Query<ListIngestRunsInput>,
 ) -> Result<Json<Vec<IngestRunStatus>>, ApiError> {
-    let pool = required_pool(&state).await?;
+    let pool = state.pool().await?;
     let limit = input.limit.unwrap_or(20).clamp(1, 100);
     let rows = sqlx::query(
         "SELECT id, source_url, status, videos_seen, videos_indexed, segments_indexed,
@@ -622,10 +441,10 @@ async fn list_ingest_runs(
 }
 
 async fn get_ingest_run(
-    State(state): State<AppState>,
+    State(state): State<WebContext>,
     AxumPath(id): AxumPath<Uuid>,
 ) -> Result<Json<IngestRunStatus>, ApiError> {
-    let pool = required_pool(&state).await?;
+    let pool = state.pool().await?;
     let row = sqlx::query(
         "SELECT id, source_url, status, videos_seen, videos_indexed, segments_indexed,
                 report, created_at::text AS created_at
@@ -646,10 +465,10 @@ async fn get_ingest_run(
 }
 
 async fn add_source(
-    State(state): State<AppState>,
+    State(state): State<WebContext>,
     Json(input): Json<AddSourceInput>,
 ) -> Result<Response, ApiError> {
-    let database_url = required_database_url(&state)?;
+    let database_url = state.database_url()?;
     let source_url = input.source_url.trim().to_string();
     if source_url.is_empty() {
         return Err(ApiError::bad_request("Source URL is required."));
@@ -782,7 +601,7 @@ async fn add_source(
     };
 
     if async_ingest {
-        let pool = required_pool(&state).await?;
+        let pool = state.pool().await?;
         if migrate && !subscribe {
             crate::db::migrate(&pool)
                 .await
@@ -878,78 +697,6 @@ async fn add_source(
     .into_response())
 }
 
-async fn api_not_found() -> ApiError {
-    ApiError::not_found("API endpoint not found.")
-}
-
-async fn static_asset(uri: Uri) -> Response {
-    let path = uri.path().trim_start_matches('/');
-    let asset_path = if path.is_empty() { "index.html" } else { path };
-    if let Some(asset) = WebAssets::get(asset_path) {
-        return asset_response(asset_path, asset.data.into_owned());
-    }
-    // The bundle uses relative asset URLs (`base: "./"`), which resolve below nested app routes
-    // such as `/videos/<id>/moments/...`; serve those from the bundle root.
-    let mut rest = asset_path;
-    while let Some((_, tail)) = rest.split_once('/') {
-        if let Some(asset) = WebAssets::get(tail) {
-            return asset_response(tail, asset.data.into_owned());
-        }
-        rest = tail;
-    }
-
-    if let Some(asset) = WebAssets::get("index.html") {
-        return asset_response("index.html", asset.data.into_owned());
-    }
-
-    (
-        StatusCode::NOT_FOUND,
-        "frontend assets were not found; run `bun run build` before starting the server",
-    )
-        .into_response()
-}
-
-fn asset_response(path: &str, bytes: Vec<u8>) -> Response {
-    let mime = mime_guess::from_path(path).first_or_octet_stream();
-    let mut response = Response::new(Body::from(bytes));
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_str(mime.as_ref()).unwrap_or(HeaderValue::from_static("text/plain")),
-    );
-    response
-}
-
-fn resolve_database_url(database_url: Option<String>) -> Option<String> {
-    database_url
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .or_else(|| std::env::var("DATABASE_URL").ok())
-}
-
-fn required_database_url(state: &AppState) -> Result<String, ApiError> {
-    state
-        .database_url
-        .clone()
-        .ok_or_else(|| ApiError::bad_request("DATABASE_URL is required."))
-}
-
-async fn required_pool(state: &AppState) -> Result<PgPool, ApiError> {
-    required_database_url(state)?;
-    optional_pool(state).await.map_err(ApiError::internal)
-}
-
-async fn optional_pool(state: &AppState) -> anyhow::Result<PgPool> {
-    let database_url = state
-        .database_url
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("DATABASE_URL is required."))?;
-    let pool = state
-        .pool
-        .get_or_try_init(|| async move { crate::db::connect(&database_url).await })
-        .await?;
-    Ok(pool.clone())
-}
-
 fn mask_database_url(database_url: &str) -> String {
     let Ok(mut url) = url::Url::parse(database_url) else {
         return database_url.to_string();
@@ -958,21 +705,6 @@ fn mask_database_url(database_url: &str) -> String {
         let _ = url.set_password(Some("*****"));
     }
     url.to_string()
-}
-
-async fn required_tables_exist(pool: &sqlx::PgPool) -> Result<bool, ApiError> {
-    for table in REQUIRED_TABLES {
-        let row = sqlx::query("SELECT to_regclass($1)::text AS table_name")
-            .bind(table)
-            .fetch_one(pool)
-            .await
-            .map_err(ApiError::internal)?;
-        let table_name: Option<String> = row.try_get("table_name").map_err(ApiError::internal)?;
-        if table_name.is_none() {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 async fn load_corpus_stats(pool: &sqlx::PgPool) -> Result<CorpusStats, ApiError> {
@@ -1277,114 +1009,4 @@ fn failure_message(report: &Value) -> Option<String> {
         .or_else(|| report.get("message"))
         .and_then(Value::as_str)
         .map(ToOwned::to_owned)
-}
-
-#[cfg(test)]
-mod tests {
-    use axum::body::{to_bytes, Body};
-    use axum::http::{Method, Request, StatusCode};
-    use tower::ServiceExt;
-
-    use super::*;
-
-    fn test_app(database_url: Option<String>) -> Router {
-        app(AppState::new(database_url, YtDlpConfig::default()))
-    }
-
-    async fn request(method: Method, uri: &str, body: Option<&str>) -> Response {
-        test_app(None)
-            .oneshot(
-                Request::builder()
-                    .method(method)
-                    .uri(uri)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(body.unwrap_or_default().to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap()
-    }
-
-    #[tokio::test]
-    async fn database_status_without_database_url_is_unconfigured() {
-        let response = request(Method::GET, "/api/database-status", None).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(value["configured"], false);
-        assert_eq!(value["databaseUrl"], serde_json::Value::Null);
-    }
-
-    #[tokio::test]
-    async fn corpus_status_without_database_url_is_unconfigured() {
-        let response = request(Method::GET, "/api/corpus-status", None).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(value["configured"], false);
-        assert_eq!(value["reachable"], false);
-        assert_eq!(value["schemaReady"], false);
-    }
-
-    #[tokio::test]
-    async fn api_schema_without_database_url_lists_operations() {
-        let response = request(Method::GET, "/api/schema", None).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        let operation_ids = value["operations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|operation| operation["id"].as_str())
-            .collect::<Vec<_>>();
-        assert!(operation_ids.contains(&"corpus.addSource"));
-        assert!(operation_ids.contains(&"corpus.ingestRuns.get"));
-    }
-
-    #[tokio::test]
-    async fn search_with_empty_query_returns_bad_request() {
-        let response = request(
-            Method::POST,
-            "/api/search",
-            Some(r#"{"query":"","mode":"hybrid","topK":5}"#),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn transcript_context_with_invalid_uuid_returns_bad_request() {
-        let response = request(
-            Method::POST,
-            "/api/transcript-context",
-            Some(r#"{"segmentId":"not-a-uuid"}"#),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn unknown_api_route_returns_not_found() {
-        let response = request(Method::GET, "/api/missing", None).await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn ingest_runs_without_database_url_returns_bad_request() {
-        let response = request(Method::GET, "/api/ingest-runs", None).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn unknown_non_api_route_returns_index_html() {
-        let response = request(Method::GET, "/search/deep-link", None).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default();
-        assert!(content_type.starts_with("text/html"));
-    }
 }

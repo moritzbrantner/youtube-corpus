@@ -1,7 +1,4 @@
 use serde::Serialize;
-use sqlx::Row;
-
-use crate::web::REQUIRED_TABLES;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -112,7 +109,7 @@ async fn database_diagnostic(database_url: Option<String>) -> DatabaseDiagnostic
         }
     };
 
-    match required_tables_exist(&pool).await {
+    match crate::db::schema_ready(&pool).await {
         Ok(true) => DatabaseDiagnostic {
             configured: true,
             reachable: true,
@@ -132,20 +129,6 @@ async fn database_diagnostic(database_url: Option<String>) -> DatabaseDiagnostic
             message: Some(error.to_string()),
         },
     }
-}
-
-async fn required_tables_exist(pool: &sqlx::PgPool) -> anyhow::Result<bool> {
-    for table in REQUIRED_TABLES {
-        let row = sqlx::query("SELECT to_regclass($1)::text AS table_name")
-            .bind(table)
-            .fetch_one(pool)
-            .await?;
-        let table_name: Option<String> = row.try_get("table_name")?;
-        if table_name.is_none() {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 fn command_diagnostic(command: &str, args: &[&str]) -> ToolDiagnostic {

@@ -222,7 +222,7 @@ async fn ocr_hits_keep_identity_coverage_and_provenance_across_routes() {
     .await
     .unwrap();
 
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url));
+    let app = youtube_corpus::web::app_for_tests(Some(database_url));
 
     // Corpus search route: OCR coverage is reported, so an unprocessed video is unknown.
     let report = post(
@@ -329,7 +329,7 @@ async fn renaming_an_unknown_label_is_not_found_even_with_a_blank_name() {
     };
     let pool = youtube_corpus::db::connect(&database_url).await.unwrap();
     youtube_corpus::db::migrate(&pool).await.unwrap();
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url));
+    let app = youtube_corpus::web::app_for_tests(Some(database_url));
     let corpus = Uuid::new_v4();
     sqlx::query("INSERT INTO corpora (id, slug, name) VALUES ($1, $2, 'Rename review')")
         .bind(corpus)

@@ -100,7 +100,7 @@ async fn two_corpora_reuse_one_definition_with_their_own_stages_and_histories() 
     };
     let pool = youtube_corpus::db::connect(&database_url).await.unwrap();
     youtube_corpus::db::migrate(&pool).await.unwrap();
-    let app = youtube_corpus::web::app_for_tests_with_research(Some(database_url));
+    let app = youtube_corpus::web::app_for_tests(Some(database_url));
 
     let corpora = [Uuid::new_v4(), Uuid::new_v4()];
     for (index, id) in corpora.iter().enumerate() {

@@ -1,49 +1,35 @@
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use serde::Serialize;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use super::context::WebContext;
+use super::error::ApiError;
 use crate::api_types::{
     VideoAnalysisCoverage, VideoAnalysisInput, VideoAnalysisReport, VideoAnalysisSegment,
     VideoAnalysisStream,
 };
 use crate::config::SourceKind;
 
-#[derive(Clone)]
-struct VideoAnalysisState {
-    database_url: Option<String>,
-}
-
-pub fn router(database_url: Option<String>) -> Router {
-    Router::new()
-        .route("/api/video-analysis", get(video_analysis))
-        .with_state(VideoAnalysisState { database_url })
+pub(super) fn router() -> Router<WebContext> {
+    Router::new().route("/api/video-analysis", get(video_analysis))
 }
 
 async fn video_analysis(
-    State(state): State<VideoAnalysisState>,
+    State(state): State<WebContext>,
     Query(input): Query<VideoAnalysisInput>,
-) -> Result<Json<VideoAnalysisReport>, AnalysisError> {
+) -> Result<Json<VideoAnalysisReport>, ApiError> {
     let source_url = input.source_url.trim();
     if source_url.is_empty() {
-        return Err(AnalysisError::bad_request("sourceUrl is required."));
+        return Err(ApiError::bad_request("sourceUrl is required."));
     }
 
-    let database_url = state
-        .database_url
-        .as_deref()
-        .ok_or_else(|| AnalysisError::bad_request("DATABASE_URL is required."))?;
-    let pool = crate::db::connect(database_url)
-        .await
-        .map_err(AnalysisError::internal)?;
+    let pool = state.pool().await?;
     let video = crate::status::find_video_by_source_url(&pool, source_url)
         .await
-        .map_err(AnalysisError::internal)?
-        .ok_or_else(|| AnalysisError::not_found("Video has not been ingested yet."))?;
+        .map_err(ApiError::internal)?
+        .ok_or_else(|| ApiError::not_found("Video has not been ingested yet."))?;
 
     let streams = load_streams(&pool, video.id).await?;
     let primary_stream = streams.iter().find(|stream| stream.segment_count > 0);
@@ -75,10 +61,7 @@ async fn video_analysis(
     }))
 }
 
-async fn load_streams(
-    pool: &PgPool,
-    video_id: Uuid,
-) -> Result<Vec<VideoAnalysisStream>, AnalysisError> {
+async fn load_streams(pool: &PgPool, video_id: Uuid) -> Result<Vec<VideoAnalysisStream>, ApiError> {
     let rows = sqlx::query(
         "SELECT st.id, st.source_kind, st.language, st.status, st.message,
                 count(ts.id)::bigint AS segment_count
@@ -99,22 +82,18 @@ async fn load_streams(
     .bind(video_id)
     .fetch_all(pool)
     .await
-    .map_err(AnalysisError::internal)?;
+    .map_err(ApiError::internal)?;
 
     rows.into_iter()
         .map(|row| {
-            let source_kind: String = row
-                .try_get("source_kind")
-                .map_err(AnalysisError::internal)?;
+            let source_kind: String = row.try_get("source_kind").map_err(ApiError::internal)?;
             Ok(VideoAnalysisStream {
-                stream_id: row.try_get("id").map_err(AnalysisError::internal)?,
+                stream_id: row.try_get("id").map_err(ApiError::internal)?,
                 source_kind: parse_source_kind(&source_kind)?,
-                language: row.try_get("language").map_err(AnalysisError::internal)?,
-                status: row.try_get("status").map_err(AnalysisError::internal)?,
-                segment_count: row
-                    .try_get("segment_count")
-                    .map_err(AnalysisError::internal)?,
-                message: row.try_get("message").map_err(AnalysisError::internal)?,
+                language: row.try_get("language").map_err(ApiError::internal)?,
+                status: row.try_get("status").map_err(ApiError::internal)?,
+                segment_count: row.try_get("segment_count").map_err(ApiError::internal)?,
+                message: row.try_get("message").map_err(ApiError::internal)?,
             })
         })
         .collect()
@@ -123,7 +102,7 @@ async fn load_streams(
 async fn load_segments(
     pool: &PgPool,
     stream_id: Uuid,
-) -> Result<Vec<VideoAnalysisSegment>, AnalysisError> {
+) -> Result<Vec<VideoAnalysisSegment>, ApiError> {
     let rows = sqlx::query(
         "SELECT id, stream_id, segment_index, start_seconds, end_seconds, text, language
          FROM transcript_segments
@@ -133,24 +112,18 @@ async fn load_segments(
     .bind(stream_id)
     .fetch_all(pool)
     .await
-    .map_err(AnalysisError::internal)?;
+    .map_err(ApiError::internal)?;
 
     rows.into_iter()
         .map(|row| {
             Ok(VideoAnalysisSegment {
-                segment_id: row.try_get("id").map_err(AnalysisError::internal)?,
-                stream_id: row.try_get("stream_id").map_err(AnalysisError::internal)?,
-                segment_index: row
-                    .try_get("segment_index")
-                    .map_err(AnalysisError::internal)?,
-                start_seconds: row
-                    .try_get("start_seconds")
-                    .map_err(AnalysisError::internal)?,
-                end_seconds: row
-                    .try_get("end_seconds")
-                    .map_err(AnalysisError::internal)?,
-                text: row.try_get("text").map_err(AnalysisError::internal)?,
-                language: row.try_get("language").map_err(AnalysisError::internal)?,
+                segment_id: row.try_get("id").map_err(ApiError::internal)?,
+                stream_id: row.try_get("stream_id").map_err(ApiError::internal)?,
+                segment_index: row.try_get("segment_index").map_err(ApiError::internal)?,
+                start_seconds: row.try_get("start_seconds").map_err(ApiError::internal)?,
+                end_seconds: row.try_get("end_seconds").map_err(ApiError::internal)?,
+                text: row.try_get("text").map_err(ApiError::internal)?,
+                language: row.try_get("language").map_err(ApiError::internal)?,
             })
         })
         .collect()
@@ -159,7 +132,7 @@ async fn load_segments(
 fn analyze_transcript(
     primary_stream: Option<&VideoAnalysisStream>,
     segments: &[VideoAnalysisSegment],
-) -> Result<Option<serde_json::Value>, AnalysisError> {
+) -> Result<Option<serde_json::Value>, ApiError> {
     if segments.is_empty() {
         return Ok(None);
     }
@@ -183,7 +156,7 @@ fn analyze_transcript(
             "maxSummarySentences": 6
         }),
     })
-    .map_err(AnalysisError::internal)?;
+    .map_err(ApiError::internal)?;
 
     Ok(Some(concrete_operation_result(response.value)))
 }
@@ -192,14 +165,14 @@ fn concrete_operation_result(value: serde_json::Value) -> serde_json::Value {
     value.get("result").cloned().unwrap_or(value)
 }
 
-async fn has_visual_evidence(pool: &PgPool, video_id: Uuid) -> Result<bool, AnalysisError> {
+async fn has_visual_evidence(pool: &PgPool, video_id: Uuid) -> Result<bool, ApiError> {
     Ok(
         optional_table_has_video_rows(pool, "face_observations", video_id).await?
             || optional_table_has_video_rows(pool, "video_scenes", video_id).await?,
     )
 }
 
-async fn has_audio_evidence(pool: &PgPool, video_id: Uuid) -> Result<bool, AnalysisError> {
+async fn has_audio_evidence(pool: &PgPool, video_id: Uuid) -> Result<bool, ApiError> {
     optional_table_has_video_rows(pool, "voice_observations", video_id).await
 }
 
@@ -207,12 +180,12 @@ async fn optional_table_has_video_rows(
     pool: &PgPool,
     table: &str,
     video_id: Uuid,
-) -> Result<bool, AnalysisError> {
+) -> Result<bool, ApiError> {
     let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
         .bind(table)
         .fetch_one(pool)
         .await
-        .map_err(AnalysisError::internal)?;
+        .map_err(ApiError::internal)?;
     if !exists {
         return Ok(false);
     }
@@ -229,70 +202,17 @@ async fn optional_table_has_video_rows(
         .bind(video_id)
         .fetch_one(pool)
         .await
-        .map_err(AnalysisError::internal)
+        .map_err(ApiError::internal)
 }
 
-fn parse_source_kind(value: &str) -> Result<SourceKind, AnalysisError> {
+fn parse_source_kind(value: &str) -> Result<SourceKind, ApiError> {
     match value {
         "caption_manual" => Ok(SourceKind::CaptionManual),
         "caption_auto" => Ok(SourceKind::CaptionAuto),
         "asr" => Ok(SourceKind::Asr),
-        _ => Err(AnalysisError::internal(format!(
+        _ => Err(ApiError::internal(format!(
             "invalid transcript source kind: {value}"
         ))),
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct AnalysisErrorBody {
-    error: AnalysisErrorMessage,
-}
-
-#[derive(Debug, Serialize)]
-struct AnalysisErrorMessage {
-    message: String,
-}
-
-#[derive(Debug)]
-struct AnalysisError {
-    status: StatusCode,
-    message: String,
-}
-
-impl AnalysisError {
-    fn bad_request(message: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::BAD_REQUEST,
-            message: message.into(),
-        }
-    }
-
-    fn not_found(message: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::NOT_FOUND,
-            message: message.into(),
-        }
-    }
-
-    fn internal(error: impl std::fmt::Display) -> Self {
-        Self {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: error.to_string(),
-        }
-    }
-}
-
-impl IntoResponse for AnalysisError {
-    fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(AnalysisErrorBody {
-                error: AnalysisErrorMessage {
-                    message: self.message,
-                },
-            }),
-        )
-            .into_response()
     }
 }
 

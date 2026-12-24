@@ -135,7 +135,7 @@ impl Ctx {
     }
 
     async fn send(&self, method: Method, uri: String, body: Option<Value>) -> (StatusCode, Value) {
-        let app = youtube_corpus::web::app_for_tests_with_research(Some(self.database_url.clone()));
+        let app = youtube_corpus::web::app_for_tests(Some(self.database_url.clone()));
         let mut request = Request::builder().method(method).uri(uri);
         let body = match body {
             Some(body) => {
