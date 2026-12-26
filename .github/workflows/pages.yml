@@ -25,7 +25,7 @@ jobs:
       actions: read
       contents: read
       packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/build-artifact.yml@5291d5162b128faca9dd83edba24e7342730e604
+    uses: moritzbrantner/reusable-workflows/.github/workflows/build-artifact.yml@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
     with:
       source_sha: ${{ github.event.workflow_run.head_sha || github.sha }}
       artifact_key: youtube-corpus-embedded-web-v1
@@ -65,7 +65,7 @@ jobs:
           ref: ${{ needs.resolve-web-artifact.outputs.source_sha }}
 
       - name: Consume verified embedded web artifact
-        uses: moritzbrantner/reusable-workflows/.github/actions/consume-build-artifact@5291d5162b128faca9dd83edba24e7342730e604
+        uses: moritzbrantner/reusable-workflows/.github/actions/consume-build-artifact@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
         with:
           producer_run_id: ${{ needs.resolve-web-artifact.outputs.producer_run_id }}
           receipt_artifact_name: ${{ needs.resolve-web-artifact.outputs.receipt_artifact_name }}
