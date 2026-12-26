@@ -13,6 +13,8 @@ import {
   type CanonicalNer,
   type CanonicalNerResult,
 } from "./canonical-ner";
+import { languageName } from "./caption-languages";
+import { MomentLink } from "./TranscriptSection";
 
 type NerState =
   | { phase: "idle" }
@@ -98,17 +100,12 @@ export function CanonicalNerPanel({ report }: { report: VideoAnalysisReport }) {
   return (
     <section aria-labelledby="canonical-ner-heading">
       <div className="section-heading">
-        <div>
-          <span>NLP Stack</span>
-          <h2 id="canonical-ner-heading">Canonical named entities</h2>
-        </div>
-        <span className="muted-label">Opt-in · model download on request</span>
+        <h2 id="canonical-ner-heading">People, places and organizations</h2>
       </div>
       <p className="browser-provenance">
-        Runs NLP Stack&apos;s model-backed browser NER on this transcript. Nothing is downloaded
-        until you start it: the first run fetches the pinned model and its runtime (about 140 MB)
-        from Hugging Face and jsDelivr and caches them in this browser. The lexical analysis above
-        stays advisory and is not merged with these results. No sentiment model is offered.
+        Finds the names in this transcript with a language model that runs in your browser. The
+        first run downloads about 140 MB from Hugging Face and jsDelivr; after that the browser
+        keeps it. The transcript is not sent anywhere.
       </p>
       <div className="canonical-ner-controls">
         <label htmlFor="canonical-ner-language">Transcript language</label>
@@ -129,18 +126,19 @@ export function CanonicalNerPanel({ report }: { report: VideoAnalysisReport }) {
           ) : null}
         </select>
         {running ? (
-          <button type="button" className="secondary-button" onClick={cancel}>
+          <button type="button" className="tool-button" onClick={cancel}>
             Cancel
           </button>
         ) : (
           <button
             type="button"
+            className="tool-button"
             disabled={!language || report.segments.length === 0}
             onClick={() => void run()}
           >
             {state.phase === "done" || state.phase === "error" || state.phase === "canceled"
               ? "Run again"
-              : "Run canonical NER"}
+              : "Find names"}
           </button>
         )}
       </div>
@@ -161,7 +159,7 @@ function NerStatus({ state }: { state: NerState }) {
         <p className="browser-provenance" role="status">
           {state.total > 0
             ? `Loading model… ${formatBytes(state.loaded)} of ${formatBytes(state.total)}`
-            : "Loading NLP Stack module and model…"}
+            : "Loading the language model…"}
         </p>
       );
     case "canceled":
@@ -173,16 +171,14 @@ function NerStatus({ state }: { state: NerState }) {
     case "error":
       return (
         <p className="analysis-error" role="alert">
-          Canonical NER is unavailable: {state.message}
+          The names could not be read. Check your connection and run it again. ({state.message})
         </p>
       );
     case "done":
       return state.result.status === "unsupported-language" ? (
         <p className="browser-provenance" role="status">
-          NLP Stack&apos;s browser NER does not support language &quot;
-          {state.result.language ?? "unknown"}&quot; (it supports{" "}
-          {state.result.model.supportedLanguages.join(", ")}). No model was loaded and no entities
-          are claimed.
+          The model does not know the language &quot;{state.result.language ?? "unknown"}&quot;. It
+          knows {state.result.model.supportedLanguages.map(languageName).join(", ")}.
         </p>
       ) : null;
   }
@@ -200,9 +196,8 @@ function NerResults({
   return (
     <>
       <p className="browser-provenance" role="status">
-        {entities.length} entities in {result.segments.length} segments ·{" "}
-        {(state.elapsedMs / 1000).toFixed(1)} s · language {result.language}
-        {truncated ? ` · ${truncated} segments truncated by model input length` : ""}
+        {entities.length} names in {result.segments.length} lines
+        {truncated ? `. ${truncated} lines were too long to read to the end` : ""}
       </p>
       {entities.length ? (
         <ul className="canonical-ner-list">
@@ -210,17 +205,13 @@ function NerResults({
             <li key={`${entity.segmentId}:${entity.start}:${entity.end}`}>
               <div className="canonical-ner-entity">
                 <strong>{entity.text}</strong>
-                <span className="canonical-ner-label">{entity.label}</span>
-                <span className="muted-label">confidence {entity.score.toFixed(2)}</span>
+                <span className="canonical-ner-label">{labelName(entity.label)}</span>
+                <span className="muted-label">{Math.round(entity.score * 100)}% sure</span>
                 {entity.startSeconds !== null ? (
-                  <a
-                    className="timestamp"
-                    href={`${report.video.sourceUrl}&t=${Math.floor(entity.startSeconds)}s`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {formatTimestamp(entity.startSeconds)}
-                  </a>
+                  <MomentLink
+                    seconds={entity.startSeconds}
+                    videoUrl={report.video.sourceUrl || null}
+                  />
                 ) : null}
               </div>
               <p className="canonical-ner-passage">
@@ -232,14 +223,17 @@ function NerResults({
           ))}
         </ul>
       ) : (
-        <p className="muted-label">The model found no entities in this transcript.</p>
+        <p className="muted-label">The model found no names in this transcript.</p>
       )}
-      <p className="browser-provenance">
-        Producer {result.producer.package}/{result.producer.module} (contract v
-        {result.producer.contractVersion}) at nlp-stack {NLP_STACK_REVISION.slice(0, 12)} · model{" "}
-        {result.model.id}@{result.model.revision.slice(0, 12)} ({result.model.dtype}, from{" "}
-        {result.model.baseModel}) · spans are segment-local UTF-16 offsets.
-      </p>
+      <details className="panel-details">
+        <summary>Which model found these</summary>
+        <p className="browser-provenance">
+          Producer {result.producer.package}/{result.producer.module} (contract v
+          {result.producer.contractVersion}) at nlp-stack {NLP_STACK_REVISION.slice(0, 12)} · model{" "}
+          {result.model.id}@{result.model.revision.slice(0, 12)} ({result.model.dtype}, from{" "}
+          {result.model.baseModel}) · {(state.elapsedMs / 1000).toFixed(1)} s
+        </p>
+      </details>
     </>
   );
 }
@@ -248,20 +242,13 @@ function isSupported(language: string) {
   return (CANONICAL_NER_LANGUAGES as readonly string[]).includes(language);
 }
 
-function languageName(code: string) {
-  return code === "en" ? "English" : code === "de" ? "German" : code === "es" ? "Spanish" : code;
+function labelName(label: string) {
+  if (label === "PER") return "Person";
+  if (label === "LOC") return "Place";
+  if (label === "ORG") return "Organization";
+  return label;
 }
 
 function formatBytes(bytes: number) {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
-}
-
-function formatTimestamp(seconds: number) {
-  const total = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const remainder = String(total % 60).padStart(2, "0");
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, "0")}:${remainder}`
-    : `${minutes}:${remainder}`;
 }

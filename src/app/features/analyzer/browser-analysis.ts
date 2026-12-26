@@ -12,6 +12,8 @@ type RankedText = {
   count: number;
 };
 
+const MAX_KEY_SENTENCE_WORDS = 60;
+
 const STOP_WORDS = new Set([
   "a",
   "about",
@@ -87,6 +89,25 @@ const STOP_WORDS = new Set([
   "you",
   "your",
   "zu",
+  // Function and filler words of spoken captions. Without them "just", "like" and "going" are
+  // the most used words of nearly every video.
+  ...`after again all already also any around back before between can could did didn does doesn doing don done down during each even every few first get gets
+  getting going gonna got had has have having here him just know let like little look lot made
+  make makes many maybe mean more most much need not now off okay only other out over own
+  really right said same say see should some something still such take than thing things think
+  through too two under until up us use used using very wanna want wanted way well went would yeah yes
+  it's that's there's don't doesn't didn't can't won't isn't aren't wasn't i'm i've i'll i'd
+  you're you've you'll we're we've we'll they're they've he's she's what's let's one`.split(/\s+/),
+  ...`aber alle als also am auch auf aus bei bin bis bist da dann dass dem den denn des doch du
+  durch einem einen einer eines er etwas euch ganz gar gibt habe haben halt hat hatte hier ich
+  ihr immer ist ja jetzt kann kein keine man mal mehr mein mich mir muss nach noch nur oder
+  schon sehr sein sich sie sind über uns unter vom vor war waren wenn wer wie wieder wir wird
+  wo zum zur`.split(/\s+/),
+  ...`al algo aquí así como con cuando cómo del desde donde ella ellos entonces era esa ese eso
+  está están esta este esto estos fue hay hasta más me mi muy no nos o para pero por porque qué
+  se ser si sin sobre son su sus sí también te tiene todo todos tu un una uno unos ya yo y`.split(
+    /\s+/,
+  ),
 ]);
 
 const POSITIVE_WORDS = new Set([
@@ -235,14 +256,59 @@ export function parseTranscript(input: string): BrowserTranscriptSegment[] {
   const timed = parseTimedTranscript(normalized);
   if (timed.length > 0) return timed;
 
+  const copied = parseCopiedTranscript(normalized);
+  if (copied.length > 0) return copied;
+
   return splitSentences(normalized)
     .map((text) => ({ startSeconds: null, endSeconds: null, text }))
     .filter((segment) => segment.text.length > 0);
 }
 
+/**
+ * Text copied from YouTube's own "Show transcript" panel: a `0:05` line, sometimes the same time
+ * spelled out ("5 seconds"), then the words.
+ */
+function parseCopiedTranscript(input: string): BrowserTranscriptSegment[] {
+  const segments: Array<{ startSeconds: number | null; text: string }> = [];
+  let startSeconds: number | null = null;
+  let words: string[] = [];
+
+  function finish() {
+    if (startSeconds === null) return;
+    if (words.length > 1 && /^\d+ \p{L}+(?:,? \d+ \p{L}+)*$/u.test(words[0]!)) words.shift();
+    const text = cleanCueText(words.join(" "));
+    if (text) segments.push({ startSeconds, text });
+  }
+
+  for (const rawLine of input.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const timed = /^((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\s+(.*))?$/.exec(line);
+    if (timed) {
+      finish();
+      startSeconds = parseTimestamp(timed[1]!);
+      words = timed[2] ? [timed[2]] : [];
+    } else {
+      words.push(line);
+    }
+  }
+  finish();
+
+  if (segments.length < 2) return [];
+  return segments.map((segment, index) => ({
+    ...segment,
+    endSeconds: segments[index + 1]?.startSeconds ?? null,
+  }));
+}
+
 function parseTimedTranscript(input: string) {
   const lines = input.split("\n");
   const segments: BrowserTranscriptSegment[] = [];
+  // YouTube's automatic captions scroll: they time single words with `<00:00:01.000>`, and every
+  // cue starts with the last line of the cue before it. Without dropping that line, each line is
+  // listed and counted up to three times.
+  const scrolling = /<\d{2}:\d{2}:\d{2}\.\d{3}>/.test(input);
+  let previousLine: string | undefined;
 
   for (let index = 0; index < lines.length; index += 1) {
     const current = lines[index]?.trim() ?? "";
@@ -260,11 +326,17 @@ function parseTimedTranscript(input: string) {
     const endSeconds = parseTimestamp((endRawWithSettings ?? "").trim().split(/\s+/, 1)[0] ?? "");
     if (startSeconds === null || endSeconds === null) continue;
 
-    const textLines: string[] = [];
+    let textLines: string[] = [];
     for (index += 1; index < lines.length; index += 1) {
       const textLine = lines[index] ?? "";
-      if (!textLine.trim()) break;
+      // Scrolling captions use a line holding one space as an empty first line.
+      if (scrolling ? !textLine : !textLine.trim()) break;
       textLines.push(textLine);
+    }
+    if (scrolling) {
+      const cleaned = textLines.map(cleanCueText).filter(Boolean);
+      textLines = cleaned[0] === previousLine ? cleaned.slice(1) : cleaned;
+      previousLine = cleaned.at(-1) ?? previousLine;
     }
 
     const text = cleanCueText(textLines.join(" "));
@@ -385,6 +457,8 @@ function rankPhrases(sentences: string[], limit: number): RankedText[] {
 
 function summarize(sentences: string[], keywordCounts: Map<string, number>, limit: number) {
   const ranked = sentences
+    // Automatic captions often have no punctuation, so one "sentence" can be the whole video.
+    .filter((sentence) => tokenize(sentence).length <= MAX_KEY_SENTENCE_WORDS)
     .map((sentence, index) => {
       const words = tokenize(sentence).map((word) => word.toLowerCase());
       const score = words.reduce((total, word) => total + (keywordCounts.get(word) ?? 0), 0);

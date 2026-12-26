@@ -42,7 +42,14 @@ export type BrowserAcquisitionAttempt = {
   client: string;
   endpoint: string;
   stage: "player" | "captions";
-  outcome: "blocked" | "http-error" | "no-captions" | "playability" | "empty" | "invalid";
+  outcome:
+    | "blocked"
+    | "http-error"
+    | "no-captions"
+    | "playability"
+    | "empty"
+    | "invalid"
+    | "parser-unavailable";
   detail: string;
 };
 
@@ -150,13 +157,59 @@ const INNERTUBE_CLIENTS: InnertubeClient[] = [
 
 let wasmInitialization: Promise<unknown> | null = null;
 
+export type AcquisitionStep = "direct" | "helper";
+
+export type AcquisitionOptions = {
+  preferredLanguages?: string[];
+  signal?: AbortSignal;
+  onStep?: (step: AcquisitionStep) => void;
+};
+
+/**
+ * Asks YouTube from the browser, then the helper on this computer. Rejects with the signal's
+ * reason when canceled and with `BrowserYouTubeAcquisitionError` when neither had captions.
+ */
 export async function acquireYouTubeCaptions(
   parsed: ParsedYouTubeUrl,
-  preferredLanguages = browserLanguages(),
-  fetcher: typeof fetch = fetch,
+  { preferredLanguages = browserLanguages(), signal, onStep }: AcquisitionOptions = {},
 ): Promise<BrowserCaptionAcquisition> {
-  await ensureWasm();
+  const fetcher = ((input: string, init?: RequestInit) =>
+    fetch(input, { ...init, signal })) as typeof fetch;
   const attempts: BrowserAcquisitionAttempt[] = [];
+
+  onStep?.("direct");
+  const direct = await fetchDirectCaptions(parsed, preferredLanguages, attempts, fetcher, signal);
+  signal?.throwIfAborted();
+  if (direct) return direct;
+
+  onStep?.("helper");
+  const local = await fetchLocalYtDlpCaptions(parsed, preferredLanguages, attempts, fetcher);
+  signal?.throwIfAborted();
+  if (local) return local;
+
+  throw new BrowserYouTubeAcquisitionError("No captions could be read.", attempts);
+}
+
+async function fetchDirectCaptions(
+  parsed: ParsedYouTubeUrl,
+  preferredLanguages: string[],
+  attempts: BrowserAcquisitionAttempt[],
+  fetcher: typeof fetch,
+  signal: AbortSignal | undefined,
+): Promise<BrowserCaptionAcquisition | null> {
+  try {
+    await ensureWasm();
+  } catch (error) {
+    // Only the direct path needs the parser; the helper answers in WebVTT.
+    attempts.push({
+      client: "browser",
+      endpoint: "wasm",
+      stage: "player",
+      outcome: "parser-unavailable",
+      detail: errorMessage(error),
+    });
+    return null;
+  }
   const blockedOrigins = new Set<string>();
 
   for (const endpoint of PLAYER_ENDPOINTS) {
@@ -164,6 +217,7 @@ export async function acquireYouTubeCaptions(
     if (blockedOrigins.has(origin)) continue;
 
     for (const client of INNERTUBE_CLIENTS) {
+      if (signal?.aborted) return null;
       const player = await fetchPlayerEvidence(parsed, endpoint, client, attempts, fetcher);
       if (!player) {
         const lastAttempt = attempts.at(-1);
@@ -232,15 +286,7 @@ export async function acquireYouTubeCaptions(
     }
   }
 
-  const localFallback = await fetchLocalYtDlpCaptions(
-    parsed,
-    preferredLanguages,
-    attempts,
-    fetcher,
-  );
-  if (localFallback) return localFallback;
-
-  throw new BrowserYouTubeAcquisitionError(acquisitionFailureMessage(attempts), attempts);
+  return null;
 }
 
 async function fetchPlayerEvidence(
@@ -471,7 +517,7 @@ async function localBridgeError(response: Response) {
   }
 }
 
-function localYtDlpBridgeOrigin() {
+export function localYtDlpBridgeOrigin() {
   if (typeof window === "undefined") return null;
   const configured = new URLSearchParams(window.location.search).get("backend");
   const candidate = configured || DEFAULT_LOCAL_SERVER_ORIGIN;
@@ -530,31 +576,12 @@ function isYoutubeHost(hostname: string) {
 }
 
 function ensureWasm() {
-  wasmInitialization ??= initYoutubeBrowserWasm();
+  wasmInitialization ??= initYoutubeBrowserWasm().catch((error: unknown) => {
+    // Forget a failed download, or "Try again" could never succeed.
+    wasmInitialization = null;
+    throw error;
+  });
   return wasmInitialization;
-}
-
-function acquisitionFailureMessage(attempts: BrowserAcquisitionAttempt[]) {
-  const localAttempt = attempts.find((attempt) => attempt.endpoint === "yt-dlp-bridge");
-  if (localAttempt?.outcome === "blocked") {
-    return "YouTube blocked direct browser captions and the local yt-dlp bridge was not reachable. Start youtube-corpus locally, then retry; Postgres is not required for this fallback.";
-  }
-  if (localAttempt) {
-    return "Direct browser acquisition failed and local yt-dlp could not produce captions. Check the local yt-dlp cookies/PO-token setup, or paste/import a transcript.";
-  }
-  if (attempts.some((attempt) => attempt.outcome === "blocked")) {
-    return "YouTube blocked the direct browser caption path for this origin or video. Start the local youtube-corpus yt-dlp fallback or paste/import the transcript.";
-  }
-  if (attempts.some((attempt) => attempt.outcome === "empty")) {
-    return "YouTube exposed caption tracks but returned empty timed-text data. This commonly indicates proof-of-origin enforcement. Use local yt-dlp or paste/import the transcript.";
-  }
-  if (attempts.length > 0 && attempts.every((attempt) => attempt.outcome === "no-captions")) {
-    return "No public caption track was exposed for this video. Paste/import a transcript or use local ASR.";
-  }
-  const last = attempts.at(-1);
-  return last
-    ? `YouTube caption acquisition failed: ${last.detail}. Use local yt-dlp or paste/import the transcript.`
-    : "YouTube caption acquisition failed. Use local yt-dlp or paste/import the transcript.";
 }
 
 function asRecord(value: unknown): JsonRecord | null {

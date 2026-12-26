@@ -30,6 +30,9 @@ export const EXPECTED: Record<
   ],
 };
 
+/** What the page calls each label of the model. */
+const LABEL_NAMES: Record<string, string> = { PER: "Person", LOC: "Place" };
+
 export function fixture(language: string) {
   return readFileSync(join(FIXTURES, `${language}.vtt`), "utf8");
 }
@@ -38,15 +41,18 @@ export async function openAnalyzer(page: Page, transcript: string) {
   // Keep the YouTube preview iframe offline; the panel never needs it.
   await page.route(/^https:\/\/(www\.)?youtube(-nocookie)?\.com\//, (route) => route.abort());
   await page.goto("/?mode=browser");
-  await page.getByLabel("YouTube URL").fill(VIDEO_URL);
-  await page.getByLabel("Transcript evidence").fill(transcript);
-  await page.getByRole("button", { name: "Analyze transcript" }).click();
-  await expect(page.getByRole("heading", { name: "Canonical named entities" })).toBeVisible();
+  await page.getByLabel("Video link").fill(VIDEO_URL);
+  await page.getByText("Paste a transcript instead").click();
+  await page.getByLabel("Transcript text").fill(transcript);
+  await page.getByRole("button", { name: "Show this transcript" }).click();
+  await expect(
+    page.getByRole("heading", { name: "People, places and organizations" }),
+  ).toBeVisible();
 }
 
 export async function runCanonicalNer(page: Page, language: string) {
   await page.getByLabel("Transcript language").selectOption(language);
-  await page.getByRole("button", { name: /^(Run canonical NER|Run again)$/ }).click();
+  await page.getByRole("button", { name: /^(Find names|Run again)$/ }).click();
 }
 
 export function entityRow(page: Page, text: string) {
@@ -59,7 +65,7 @@ export async function expectEntities(page: Page, language: FixtureLanguage, time
   for (const { text, label, at } of EXPECTED[language]) {
     const row = entityRow(page, text).first();
     await expect(row).toBeVisible({ timeout });
-    await expect(row.locator(".canonical-ner-label")).toHaveText(new RegExp(label));
+    await expect(row.locator(".canonical-ner-label")).toHaveText(LABEL_NAMES[label]!);
     await expect(row.locator("a.timestamp")).toHaveText(at);
     await expect(row.locator("mark")).toHaveText(text);
   }
