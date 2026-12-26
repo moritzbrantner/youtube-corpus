@@ -65,7 +65,7 @@ Open `http://127.0.0.1:5173`. Vite proxies `/api` to the Rust server on
 
 ### Pages canonical NER
 
-The Pages analyzer's opt-in "Canonical named entities" panel loads NLP Stack's `browser-ner`
+The Pages analyzer's opt-in "People, places and organizations" panel loads NLP Stack's `browser-ner`
 module from jsDelivr at the commit pinned in `src/app/features/analyzer/canonical-ner.ts`.
 Its browser tests use the en/de/es caption fixtures in `tests/fixtures/canonical-ner/`:
 

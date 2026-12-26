@@ -82,7 +82,7 @@ test.describe("canonical NER panel (stubbed producer)", () => {
       if (MODEL_HOSTS.test(request.url())) modelRequests.push(request.url());
     });
     await openAnalyzer(page, fixture("en"));
-    await expect(page.getByRole("button", { name: "Run canonical NER" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Find names" })).toBeVisible();
     expect(modelRequests).toEqual([]);
   });
 
@@ -91,10 +91,11 @@ test.describe("canonical NER panel (stubbed producer)", () => {
       await stubProducer(page);
       await openAnalyzer(page, fixture(language));
       await runCanonicalNer(page, language);
-      await expect(page.getByText(/entities in 4 segments/)).toBeVisible();
+      await expect(page.getByText(/names in 4 lines/)).toBeVisible();
       await expectEntities(page, language);
       const timestamp = entityRow(page, EXPECTED[language][0].text).locator("a.timestamp");
       await expect(timestamp).toHaveAttribute("href", /&t=\d+s$/);
+      await page.getByText("Which model found these").click();
       await expect(
         page.getByText(
           /^Producer @moritzbrantner\/text-linguistics-wasm\/browser-ner \(contract v1\) at nlp-stack [0-9a-f]{12} · model stub\/ner@0123456789ab/,
@@ -126,7 +127,7 @@ test.describe("canonical NER panel (stubbed producer)", () => {
     );
     await openAnalyzer(page, fixture("de"));
     await runCanonicalNer(page, "de");
-    await expect(page.getByRole("alert")).toContainText("Canonical NER is unavailable");
+    await expect(page.getByRole("alert")).toContainText("names could not be read");
 
     await page.unrouteAll();
     await stubProducer(page);
@@ -143,11 +144,13 @@ test.describe("canonical NER panel (stubbed producer)", () => {
     await runCanonicalNer(page, "en");
     await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
 
-    await page.getByLabel("Transcript evidence").fill(fixture("es"));
-    await expect(page.getByRole("heading", { name: "Canonical named entities" })).toHaveCount(0);
+    await page.getByLabel("Transcript text").fill(fixture("es"));
+    await expect(
+      page.getByRole("heading", { name: "People, places and organizations" }),
+    ).toHaveCount(0);
     await page.evaluate(() => (globalThis as any).__nerStub.release?.());
-    await page.getByRole("button", { name: "Analyze transcript" }).click();
-    await expect(page.getByRole("button", { name: "Run canonical NER" })).toBeVisible();
+    await page.getByRole("button", { name: "Show this transcript" }).click();
+    await expect(page.getByRole("button", { name: "Find names" })).toBeVisible();
     await expect(page.locator(".canonical-ner-list")).toHaveCount(0);
 
     await page.evaluate(() => ((globalThis as any).__nerStub.hold = false));
@@ -161,8 +164,8 @@ test.describe("canonical NER panel (stubbed producer)", () => {
     await openAnalyzer(page, fixture("en"));
     await runCanonicalNer(page, "en");
     await expectEntities(page, "en");
-    await page.getByRole("button", { name: "Analyze transcript" }).click();
-    await expect(page.getByRole("button", { name: "Run canonical NER" })).toBeVisible();
+    await page.getByRole("button", { name: "Show this transcript" }).click();
+    await expect(page.getByRole("button", { name: "Find names" })).toBeVisible();
     await expect(page.locator(".canonical-ner-list")).toHaveCount(0);
   });
 });

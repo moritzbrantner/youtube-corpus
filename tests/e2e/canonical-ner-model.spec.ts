@@ -48,7 +48,7 @@ async function withProfile(
 }
 
 async function expectCompleted(page: Page) {
-  await expect(page.getByText(/entities in \d+ segments/)).toBeVisible({
+  await expect(page.getByText(/names in \d+ lines/)).toBeVisible({
     timeout: MODEL_TIMEOUT,
   });
 }
@@ -60,6 +60,7 @@ test("en, de and es fixtures yield anchored entities with provenance", async ({ 
       await runCanonicalNer(page, language);
       await expectCompleted(page);
       await expectEntities(page, language);
+      await page.getByText("Which model found these").click();
       await expect(
         page.getByText(
           /at nlp-stack 7575027b1cc2 · model Xenova\/distilbert-base-multilingual-cased-ner-hrl@c2a4dbf593c5 \(q8, from Davlan\//,
@@ -101,12 +102,12 @@ test("a cold offline model load fails cleanly and a retry fails the same way", a
     const page = await cold.newPage();
     await openAnalyzer(page, fixture("es"));
     await runCanonicalNer(page, "es");
-    await expect(page.getByRole("alert")).toContainText("Canonical NER is unavailable", {
+    await expect(page.getByRole("alert")).toContainText("names could not be read", {
       timeout: MODEL_TIMEOUT,
     });
     await expect(page.locator(".canonical-ner-list")).toHaveCount(0);
     await runCanonicalNer(page, "es");
-    await expect(page.getByRole("alert")).toContainText("Canonical NER is unavailable", {
+    await expect(page.getByRole("alert")).toContainText("names could not be read", {
       timeout: MODEL_TIMEOUT,
     });
   } finally {
@@ -133,12 +134,12 @@ test("changing the transcript mid-run never shows stale entities", async ({ base
   await withProfile(baseURL, async (page) => {
     await openAnalyzer(page, fixture("en"));
     await runCanonicalNer(page, "en");
-    await page.getByLabel("Transcript evidence").fill(fixture("de"));
-    await page.getByRole("button", { name: "Analyze transcript" }).click();
+    await page.getByLabel("Transcript text").fill(fixture("de"));
+    await page.getByRole("button", { name: "Show this transcript" }).click();
     // Give the abandoned English run time to finish if it were still alive.
     await page.waitForTimeout(10_000);
     await expect(page.locator(".canonical-ner-list")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Run canonical NER" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Find names" })).toBeVisible();
 
     await runCanonicalNer(page, "de");
     await expectCompleted(page);
@@ -254,8 +255,8 @@ test("measure cold download, startup, memory and analysis time", async ({ baseUR
     const coldBytes = [...downloads.values()].reduce((sum, bytes) => sum + bytes, 0);
     const warm = await phase(() => timedRun("en"));
     // A different transcript in the same page reuses the loaded worker.
-    await page.getByLabel("Transcript evidence").fill(fixture("es"));
-    await page.getByRole("button", { name: "Analyze transcript" }).click();
+    await page.getByLabel("Transcript text").fill(fixture("es"));
+    await page.getByRole("button", { name: "Show this transcript" }).click();
     const nextTranscript = await phase(() => timedRun("es"));
     // Reload: the model comes from Cache Storage, so this is worker + runtime startup only.
     const cached = await phase(async () => {
@@ -289,7 +290,7 @@ test("measure cold download, startup, memory and analysis time", async ({ baseUR
       await openAnalyzer(page, transcript);
       const firstMs = await timedRun("en");
       const rerunMs = await timedRun("en");
-      const summary = await page.getByText(/entities in \d+ segments/).innerText();
+      const summary = await page.getByText(/names in \d+ lines/).innerText();
       return {
         firstMs,
         rerunMs,

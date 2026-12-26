@@ -3,17 +3,50 @@ import * as React from "react";
 import type { VideoAnalysisReport } from "../../api";
 import { applyBrowserCaptionAcquisition } from "./browser-acquisition-report";
 import { buildBrowserVideoAnalysis } from "./browser-analysis";
-import { CanonicalNerPanel } from "./CanonicalNerPanel";
+import { BrowserReport } from "./BrowserReport";
+import { languageChoices, languageName, sameLanguage } from "./caption-languages";
+import { attemptLines, captionProblem, type CaptionProblem } from "./caption-problem";
+import { CopyButton } from "./CopyButton";
+import { EXAMPLE_LANGUAGE, EXAMPLE_TITLE, exampleTranscript } from "./example-transcript";
+import { HelperSetup } from "./HelperSetup";
+import { loopbackPermission, useLocalHelper, type HelperState } from "./local-helper";
+import { clockTime, transcriptFile, type TranscriptSource } from "./transcript-tools";
 import {
   acquireYouTubeCaptions,
+  browserLanguages,
   BrowserYouTubeAcquisitionError,
+  type AcquisitionStep,
   type BrowserCaptionAcquisition,
 } from "./youtube-browser-extractor";
-import { parseYouTubeVideoUrl, type ParsedYouTubeUrl } from "./youtube-url";
+import { parseYouTubeVideoUrl, videoLinkProblem, type ParsedYouTubeUrl } from "./youtube-url";
 import "./browser-analysis.css";
 
-type Phase = "idle" | "fetching" | "analyzing" | "done" | "error";
-type JsonRecord = Record<string, unknown>;
+/** A public 75-second video under a Creative Commons licence, with automatic captions. */
+const SAMPLE_VIDEO = "https://www.youtube.com/watch?v=7bHleRTEmZ0";
+
+type Origin = "youtube" | "pasted" | "example";
+
+type Result = {
+  report: VideoAnalysisReport;
+  source: TranscriptSource;
+  origin: Origin;
+  acquisition: BrowserCaptionAcquisition | null;
+  requestedLanguage: string | null;
+};
+
+type Work =
+  | { status: "idle" }
+  | { status: "ready" }
+  | { status: "canceled" }
+  | { status: "running"; video: ParsedYouTubeUrl; step: AcquisitionStep }
+  | {
+      status: "failed";
+      video: ParsedYouTubeUrl;
+      language: string | null;
+      problem: CaptionProblem;
+      details: string[];
+    }
+  | { status: "done"; video: ParsedYouTubeUrl | null; result: Result; revision: number };
 
 export function shouldUseDirectBrowserAnalyzer() {
   if (typeof window === "undefined") return false;
@@ -22,615 +55,556 @@ export function shouldUseDirectBrowserAnalyzer() {
 }
 
 export function DirectBrowserYouTubeAnalyzer() {
-  const [sourceUrl, setSourceUrl] = React.useState(initialVideoUrl);
-  const [transcriptText, setTranscriptText] = React.useState("");
-  const [transcriptFileName, setTranscriptFileName] = React.useState<string | null>(null);
-  const [acquisition, setAcquisition] = React.useState<BrowserCaptionAcquisition | null>(null);
-  const [phase, setPhase] = React.useState<Phase>("idle");
-  const [statusMessage, setStatusMessage] = React.useState(
-    "Paste a YouTube URL. Pages will try direct captions, then local yt-dlp if available.",
-  );
-  const [error, setError] = React.useState<string | null>(null);
-  const [report, setReport] = React.useState<VideoAnalysisReport | null>(null);
-  // Bumped per analysis so the canonical NER panel remounts (dropping results and any
-  // in-flight run) even when React batches the old report straight into the new one.
-  const [reportRevision, setReportRevision] = React.useState(0);
-  const requestGeneration = React.useRef(0);
+  const [link, setLink] = React.useState(() => linkParameters().url);
+  const [linkProblem, setLinkProblem] = React.useState<string | null>(null);
+  const [pasted, setPasted] = React.useState("");
+  const [pasteProblem, setPasteProblem] = React.useState<string | null>(null);
+  const [work, setWork] = React.useState<Work>({ status: "idle" });
+  const [setupOpen, setSetupOpen] = React.useState(false);
+  const [pasteOpen, setPasteOpen] = React.useState(false);
+  const helper = useLocalHelper();
 
-  const parsedUrl = React.useMemo(() => parseYouTubeVideoUrl(sourceUrl), [sourceUrl]);
-  const busy = phase === "fetching" || phase === "analyzing";
+  const linkInput = React.useRef<HTMLInputElement | null>(null);
+  const resultHeading = React.useRef<HTMLHeadingElement | null>(null);
+  const outcome = React.useRef<HTMLElement | null>(null);
+  const request = React.useRef<AbortController | null>(null);
+  const revision = React.useRef(0);
 
-  function supersedePendingRequest() {
-    requestGeneration.current += 1;
-  }
+  const running = work.status === "running";
 
-  function resetAnalysisState() {
-    setReport(null);
-    setError(null);
-    setPhase("idle");
-  }
+  React.useEffect(() => {
+    void openSharedLink();
+    return () => request.current?.abort();
+  }, []);
 
-  function updateSourceUrl(nextSourceUrl: string) {
-    supersedePendingRequest();
-    const nextVideo = parseYouTubeVideoUrl(nextSourceUrl);
-    const keepsAcquisition =
-      acquisition !== null && nextVideo !== null && acquisition.videoId === nextVideo.videoId;
+  // Bring progress and outcome into view: on a phone they are below the form.
+  React.useEffect(() => {
+    const shown = work.status === "done" || work.status === "failed";
+    if (shown) resultHeading.current?.focus({ preventScroll: true });
+    outcome.current?.scrollIntoView({ block: work.status === "done" ? "start" : "nearest" });
+  }, [work]);
 
-    setSourceUrl(nextSourceUrl);
-    if (!keepsAcquisition && acquisition) {
-      setTranscriptText("");
-      setTranscriptFileName(null);
-      setAcquisition(null);
-      setStatusMessage("Video changed. Fetch captions for the new video or provide a transcript.");
+  async function openSharedLink() {
+    const { url, language, example } = linkParameters();
+    if (example) {
+      showExample();
+      return;
     }
-    resetAnalysisState();
+    const video = parseYouTubeVideoUrl(url);
+    if (!video) return;
+    // Reading may make the browser ask for permission; wait for the button press in that case.
+    if ((await loopbackPermission()) === "prompt") {
+      setWork((current) => (current.status === "idle" ? { status: "ready" } : current));
+    } else {
+      void readCaptions(video, language);
+    }
   }
 
-  async function acquireForCurrentVideo(parsed: ParsedYouTubeUrl) {
-    const generation = requestGeneration.current + 1;
-    requestGeneration.current = generation;
-    setPhase("fetching");
-    setStatusMessage("Trying direct YouTube captions, then the local yt-dlp fallback…");
+  function abandonRequest() {
+    request.current?.abort();
+    request.current = null;
+  }
+
+  function finish(video: ParsedYouTubeUrl | null, result: Result) {
+    revision.current += 1;
+    setWork({ status: "done", video, result, revision: revision.current });
+  }
+
+  async function readCaptions(video: ParsedYouTubeUrl, language: string | null) {
+    abandonRequest();
+    const controller = new AbortController();
+    request.current = controller;
+    setLinkProblem(null);
+    setWork({ status: "running", video, step: "direct" });
 
     try {
-      const next = await acquireYouTubeCaptions(parsed);
-      if (requestGeneration.current !== generation) return null;
-      if (next.videoId !== parsed.videoId) return null;
-      return next;
+      const preferred = browserLanguages();
+      const acquisition = await acquireYouTubeCaptions(video, {
+        preferredLanguages: language ? [language, ...preferred] : preferred,
+        signal: controller.signal,
+        onStep: (step) => {
+          if (request.current === controller) setWork({ status: "running", video, step });
+        },
+      });
+      if (request.current !== controller) return;
+      const report = applyBrowserCaptionAcquisition(
+        buildBrowserVideoAnalysis(video, acquisition.transcriptText),
+        acquisition,
+      );
+      if (acquisition.transport === "local-yt-dlp") helper.report("running");
+      rememberVideo(video, language);
+      finish(video, {
+        report,
+        source: {
+          url: video.canonicalUrl,
+          title: report.video.title,
+          channel: report.video.channel,
+          language: acquisition.track.languageCode,
+          automatic: acquisition.track.sourceKind === "caption_auto",
+        },
+        origin: "youtube",
+        acquisition,
+        requestedLanguage: language,
+      });
     } catch (caught) {
-      if (requestGeneration.current !== generation) return null;
-      throw caught;
+      if (request.current !== controller) return;
+      const attempts = caught instanceof BrowserYouTubeAcquisitionError ? caught.attempts : [];
+      const problem = captionProblem(attempts, navigator.onLine);
+      setWork({
+        status: "failed",
+        video,
+        language,
+        problem,
+        details: attempts.length
+          ? attemptLines(attempts)
+          : [caught instanceof Error ? caught.message : String(caught)],
+      });
+      if (problem.kind === "helper-offline") {
+        const forbidden = (await loopbackPermission()) === "denied";
+        helper.report(forbidden ? "forbidden" : "not-running");
+      }
     }
   }
 
-  function commitAcquisition(next: BrowserCaptionAcquisition) {
-    setAcquisition(next);
-    setTranscriptText(next.transcriptText);
-    setTranscriptFileName(null);
+  function showSetup() {
+    setSetupOpen(true);
+    // After React has opened the steps.
+    window.requestAnimationFrame(() => {
+      const steps = document.getElementById("helper-steps");
+      steps?.querySelector("summary")?.focus({ preventScroll: true });
+      steps?.scrollIntoView({ block: "start" });
+    });
   }
 
-  async function analyze(event: React.FormEvent) {
+  function submitLink(event: React.FormEvent) {
     event.preventDefault();
-    const parsed = parseYouTubeVideoUrl(sourceUrl);
-    if (!parsed) {
-      fail("Enter a valid YouTube video URL (watch, youtu.be, Shorts, live, or embed URL).");
+    const video = parseYouTubeVideoUrl(link);
+    if (!video) {
+      setLinkProblem(videoLinkProblem(link));
+      linkInput.current?.focus();
       return;
     }
-
-    setError(null);
-    setReport(null);
-
-    let nextAcquisition = acquisition?.videoId === parsed.videoId ? acquisition : null;
-    let text = nextAcquisition || !acquisition ? transcriptText : "";
-
-    try {
-      if (!text.trim()) {
-        nextAcquisition = await acquireForCurrentVideo(parsed);
-        if (!nextAcquisition) return;
-        text = nextAcquisition.transcriptText;
-        commitAcquisition(nextAcquisition);
-      }
-
-      setPhase("analyzing");
-      setStatusMessage("Parsing timestamps and running deterministic browser analysis…");
-      let nextReport = buildBrowserVideoAnalysis(parsed, text);
-      if (nextAcquisition) {
-        nextReport = applyBrowserCaptionAcquisition(nextReport, nextAcquisition);
-      }
-
-      persistWorkbenchUrl(parsed.canonicalUrl);
-      setReport(nextReport);
-      setReportRevision((revision) => revision + 1);
-      setPhase("done");
-      setStatusMessage(
-        nextAcquisition
-          ? `Analysis complete · ${nextAcquisition.track.name} · ${nextAcquisition.endpoint}/${nextAcquisition.client}`
-          : "Analysis complete from the transcript supplied in this browser.",
-      );
-    } catch (caught) {
-      fail(acquisitionErrorMessage(caught));
-    }
+    // A shared link names a language for its own video only.
+    const shared = linkParameters();
+    const sameVideo = parseYouTubeVideoUrl(shared.url)?.videoId === video.videoId;
+    void readCaptions(video, sameVideo ? shared.language : null);
   }
 
-  async function fetchCaptions() {
-    const parsed = parseYouTubeVideoUrl(sourceUrl);
-    if (!parsed) {
-      fail("Enter a valid YouTube video URL before fetching captions.");
+  function changeLink(next: string) {
+    setLink(next);
+    setLinkProblem(null);
+    if (running) cancel();
+  }
+
+  function cancel() {
+    abandonRequest();
+    setWork({ status: "canceled" });
+  }
+
+  function showExample() {
+    abandonRequest();
+    const vtt = transcriptFile("vtt", exampleTranscript(), NO_SOURCE);
+    const report = buildBrowserVideoAnalysis(NO_VIDEO, vtt);
+    rememberExample();
+    finish(null, {
+      report: withLanguage(report, EXAMPLE_LANGUAGE),
+      source: { ...NO_SOURCE, title: EXAMPLE_TITLE, language: EXAMPLE_LANGUAGE },
+      origin: "example",
+      acquisition: null,
+      requestedLanguage: null,
+    });
+  }
+
+  function changePasted(next: string) {
+    setPasted(next);
+    setPasteProblem(null);
+    // The result on screen no longer belongs to this text.
+    if (work.status === "done" && work.result.origin === "pasted") setWork({ status: "idle" });
+  }
+
+  function showPasted(event: React.FormEvent) {
+    event.preventDefault();
+    if (!pasted.trim()) {
+      setPasteProblem("Paste a transcript or open a file first.");
       return;
     }
-
-    setError(null);
-    setReport(null);
-    try {
-      const next = await acquireForCurrentVideo(parsed);
-      if (!next) return;
-      commitAcquisition(next);
-      setPhase("idle");
-      setStatusMessage(
-        `Fetched ${next.track.name} (${next.track.languageCode}) via ${next.endpoint}/${next.client}. Ready to analyze.`,
-      );
-    } catch (caught) {
-      fail(acquisitionErrorMessage(caught));
-    }
+    const video = parseYouTubeVideoUrl(link);
+    abandonRequest();
+    if (video) rememberVideo(video, null);
+    finish(video, {
+      report: buildBrowserVideoAnalysis(video ?? NO_VIDEO, pasted),
+      source: { ...NO_SOURCE, url: video?.canonicalUrl ?? null },
+      origin: "pasted",
+      acquisition: null,
+      requestedLanguage: null,
+    });
   }
 
-  async function loadTranscriptFile(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
+  async function openFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
-
-    const generation = requestGeneration.current + 1;
-    requestGeneration.current = generation;
     try {
-      const text = await file.text();
-      if (requestGeneration.current !== generation) return;
-      setTranscriptText(text);
-      setTranscriptFileName(file.name);
-      setAcquisition(null);
-      resetAnalysisState();
-      setStatusMessage("Local transcript loaded. It will be analyzed without any network request.");
-    } catch (caught) {
-      if (requestGeneration.current === generation) {
-        fail(`Could not read transcript file: ${errorMessage(caught)}`);
-      }
+      changePasted(await file.text());
+    } catch {
+      setPasteProblem(`${file.name} could not be read. Choose it again.`);
     } finally {
-      event.currentTarget.value = "";
+      input.value = "";
     }
-  }
-
-  function updateTranscript(nextTranscript: string) {
-    supersedePendingRequest();
-    setTranscriptText(nextTranscript);
-    setTranscriptFileName(null);
-    setAcquisition(null);
-    resetAnalysisState();
-    setStatusMessage("Using transcript evidence supplied in this browser.");
-  }
-
-  function fail(message: string) {
-    setPhase("error");
-    setError(message);
-    setStatusMessage("Analysis stopped.");
   }
 
   return (
-    <main className="analyzer-shell">
+    <main className="analyzer-shell caption-reader">
       <header className="analyzer-header">
         <div>
-          <a className="analyzer-kicker" href="https://github.com/moritzbrantner/youtube-corpus">
-            youtube-corpus
-          </a>
-          <h1>Analyze YouTube captions on GitHub Pages</h1>
+          <h1>Read what is said in a YouTube video</h1>
           <p>
-            Paste a public YouTube URL. Pages first tries YouTube directly and parses successful
-            responses with Rust/WASM. If the browser is blocked by CORS or YouTube policy, it can
-            fall back to a loopback youtube-corpus process running yt-dlp. Postgres is not required
-            for that fallback.
+            Get the captions of a video as text you can search, copy and download, and see what it
+            talks about and when.
           </p>
         </div>
-        <nav className="analyzer-nav" aria-label="YouTube Corpus views">
-          <a href="https://github.com/moritzbrantner/youtube-corpus">Local yt-dlp mode</a>
+        <nav className="analyzer-nav" aria-label="Project">
+          <a href="https://github.com/moritzbrantner/youtube-corpus">Source on GitHub</a>
         </nav>
       </header>
 
-      <section className="runtime-strip" aria-label="Runtime status">
-        <span
-          className={`runtime-dot ${phase === "error" ? "runtime-dot-unavailable" : "runtime-dot-ready"}`}
-          aria-hidden="true"
-        />
-        <strong>Static Pages + optional local yt-dlp</strong>
-        <span>{statusMessage}</span>
-      </section>
-
-      <section className="analyzer-input-panel">
-        <form onSubmit={(event) => void analyze(event)} className="analyzer-form">
-          <label htmlFor="youtube-url">YouTube URL</label>
+      <section className="analyzer-input-panel" aria-label="Choose a video">
+        <form onSubmit={submitLink} className="analyzer-form" noValidate>
+          <label htmlFor="youtube-url">Video link</label>
           <div className="analyzer-input-row">
             <input
+              ref={linkInput}
               id="youtube-url"
-              type="url"
+              type="text"
               inputMode="url"
-              autoComplete="url"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
               placeholder="https://www.youtube.com/watch?v=…"
-              value={sourceUrl}
-              onChange={(event) => updateSourceUrl(event.target.value)}
+              value={link}
+              aria-invalid={linkProblem !== null}
+              aria-describedby={linkProblem ? "youtube-url-problem" : undefined}
+              onChange={(event) => changeLink(event.target.value)}
             />
-            <button type="submit" disabled={busy}>
-              {phase === "fetching"
-                ? "Fetching captions…"
-                : phase === "analyzing"
-                  ? "Analyzing…"
-                  : transcriptText.trim()
-                    ? "Analyze transcript"
-                    : "Fetch + analyze"}
+            <button type="submit" disabled={running}>
+              {running ? "Reading captions…" : "Get captions"}
             </button>
           </div>
-          {sourceUrl && !parsedUrl ? (
-            <p className="field-error">This is not a recognized YouTube video URL.</p>
+          {linkProblem ? (
+            <p id="youtube-url-problem" className="field-error" role="alert">
+              {linkProblem}
+            </p>
           ) : null}
+          <div className="first-tries">
+            <button type="button" className="tool-button" onClick={showExample}>
+              See an example result
+            </button>
+            <button
+              type="button"
+              className="tool-button"
+              onClick={() => {
+                changeLink(SAMPLE_VIDEO);
+                linkInput.current?.focus();
+              }}
+            >
+              Fill in a sample link
+            </button>
+          </div>
+        </form>
 
-          <div className="browser-transcript-editor">
-            <div className="browser-transcript-heading">
-              <label htmlFor="transcript-input">Transcript evidence</label>
-              <span>{formatNumber(transcriptText.length)} characters</span>
-            </div>
+        <HelperSetup
+          state={helper.state}
+          onCheck={helper.check}
+          open={setupOpen}
+          onOpenChange={setSetupOpen}
+        />
+
+        <details
+          className="panel-details"
+          open={pasteOpen}
+          onToggle={(event) => setPasteOpen(event.currentTarget.open)}
+        >
+          <summary>Paste a transcript instead</summary>
+          <form className="browser-transcript-editor" onSubmit={showPasted}>
+            <p>
+              On a computer, open the video on YouTube, open its description and choose “Show
+              transcript”. Select the lines, copy them and paste them here. With the video link
+              filled in above, the times lead back to the video.
+            </p>
+            <label htmlFor="transcript-input">Transcript text</label>
             <textarea
               id="transcript-input"
-              value={transcriptText}
-              onChange={(event) => updateTranscript(event.target.value)}
-              placeholder="Normally this fills automatically. You can still paste plain text, WebVTT, or SRT when YouTube blocks automatic acquisition."
+              value={pasted}
+              onChange={(event) => changePasted(event.target.value)}
+              placeholder={"0:00\nWelcome back.\n0:04\nToday we are talking about…"}
               spellCheck={false}
+              aria-invalid={pasteProblem !== null}
+              aria-describedby={pasteProblem ? "transcript-problem" : undefined}
             />
-            <div className="browser-transcript-actions">
-              <div className="browser-action-group">
-                <button
-                  type="button"
-                  className="secondary-button browser-fetch-button"
-                  disabled={!parsedUrl || busy}
-                  onClick={() => void fetchCaptions()}
-                >
-                  Fetch from YouTube
-                </button>
-                <label className="browser-file-button">
-                  Load transcript file
-                  <input
-                    type="file"
-                    accept=".vtt,.srt,.txt,text/plain,text/vtt,application/x-subrip"
-                    onChange={(event) => void loadTranscriptFile(event)}
-                  />
-                </label>
-              </div>
-              <span>
-                {acquisition
-                  ? `${acquisition.track.name} · ${acquisition.track.sourceKind === "caption_auto" ? "automatic" : "manual"} · ${acquisition.endpoint}/${acquisition.client}`
-                  : (transcriptFileName ??
-                    "Direct acquisition is attempted before local yt-dlp and manual fallback.")}
-              </span>
+            {pasteProblem ? (
+              <p id="transcript-problem" className="field-error" role="alert">
+                {pasteProblem}
+              </p>
+            ) : null}
+            <div className="browser-action-group">
+              <button type="submit" className="tool-button">
+                Show this transcript
+              </button>
+              <label className="browser-file-button">
+                Open a .vtt, .srt or .txt file
+                <input
+                  type="file"
+                  accept=".vtt,.srt,.txt,text/plain,text/vtt,application/x-subrip"
+                  onChange={(event) => void openFile(event)}
+                />
+              </label>
+              <span className="tool-label">The text stays in this browser.</span>
             </div>
-          </div>
-
-          <p className="browser-analysis-note">
-            Direct acquisition is best-effort and fail-closed. When YouTube blocks browser access,
-            Pages tries only a loopback youtube-corpus endpoint; it never sends the signed caption
-            URL through a third-party CORS relay. If the local helper is not running, paste/import a
-            transcript instead.
-          </p>
-        </form>
+          </form>
+        </details>
       </section>
 
-      {parsedUrl ? (
-        <section className="preview-grid">
-          <div className="video-frame">
-            <iframe
-              src={parsedUrl.embedUrl}
-              title="YouTube video preview"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-            />
-          </div>
+      {work.status === "canceled" || work.status === "ready" ? (
+        <p className="section-note canceled-note" role="status">
+          {work.status === "canceled"
+            ? "Canceled. Press “Get captions” to start again."
+            : "This link names a video. Press “Get captions” to read it."}
+        </p>
+      ) : null}
+
+      {work.status === "running" || work.status === "failed" || work.status === "done" ? (
+        <section
+          ref={outcome}
+          className={`preview-grid ${work.video ? "" : "preview-without-video"}`}
+          aria-label="Video"
+        >
+          {work.video ? (
+            <div className="video-frame">
+              <iframe
+                src={work.video.embedUrl}
+                title="The video on YouTube"
+                referrerPolicy="strict-origin-when-cross-origin"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+              />
+            </div>
+          ) : null}
           <div className="progress-panel">
-            <span className={`phase-badge phase-${phase}`}>{phaseLabel(phase)}</span>
-            <h2>{report?.video.title ?? report?.video.youtubeId ?? "Browser YouTube analysis"}</h2>
-            <p>{statusMessage}</p>
-            <ol className="pipeline-list">
-              <PipelineStep label="YouTube URL" active />
-              <PipelineStep label="Caption evidence" active={Boolean(transcriptText.trim())} />
-              <PipelineStep
-                label={
-                  acquisition?.transport === "local-yt-dlp"
-                    ? "Local yt-dlp extraction"
-                    : "Rust/WASM extraction"
+            {work.status === "running" ? (
+              <Progress step={work.step} helperState={helper.state} onCancel={cancel} />
+            ) : work.status === "failed" ? (
+              <div role="alert">
+                <h2 ref={resultHeading} tabIndex={-1}>
+                  {work.problem.title}
+                </h2>
+                <p>{work.problem.advice}</p>
+                <div className="browser-action-group">
+                  {work.problem.kind === "helper-offline" ||
+                  work.problem.kind === "helper-incomplete" ? (
+                    <button type="button" className="tool-button" onClick={showSetup}>
+                      Show the three steps
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="tool-button"
+                    onClick={() => void readCaptions(work.video, work.language)}
+                  >
+                    Try again
+                  </button>
+                  <button type="button" className="tool-button" onClick={showExample}>
+                    See an example result
+                  </button>
+                </div>
+                <details className="panel-details">
+                  <summary>Technical details</summary>
+                  <pre className="attempt-details" tabIndex={0}>
+                    {work.details.join("\n")}
+                  </pre>
+                </details>
+              </div>
+            ) : (
+              <ResultHeader
+                headingRef={resultHeading}
+                result={work.result}
+                onLanguage={(language) =>
+                  work.video ? void readCaptions(work.video, language) : undefined
                 }
-                active={Boolean(acquisition)}
               />
-              <PipelineStep
-                label="Browser lexical analysis"
-                active={Boolean(report?.coverage.lexical)}
-              />
-              <PipelineStep label="Report" active={phase === "done"} />
-            </ol>
+            )}
           </div>
         </section>
       ) : null}
 
-      {error ? (
-        <div className="analysis-error" role="alert">
-          {error}
-        </div>
+      {work.status === "done" ? (
+        <BrowserReport
+          // Remounted per result, so a search or a running name search never outlives its text.
+          key={work.revision}
+          report={work.result.report}
+          source={work.result.source}
+          videoId={work.video?.videoId ?? null}
+        />
       ) : null}
-
-      {report ? (
-        <BrowserReport report={report} revision={reportRevision} acquisition={acquisition} />
-      ) : null}
-
-      <footer className="analyzer-footer">
-        <span>Static GitHub Pages · direct captions first · loopback yt-dlp fallback</span>
-        <a href="https://github.com/moritzbrantner/youtube-corpus">View source</a>
-      </footer>
     </main>
   );
 }
 
-function BrowserReport({
-  report,
-  revision,
-  acquisition,
+function Progress({
+  step,
+  helperState,
+  onCancel,
 }: {
-  report: VideoAnalysisReport;
-  revision: number;
-  acquisition: BrowserCaptionAcquisition | null;
+  step: AcquisitionStep;
+  helperState: HelperState;
+  onCancel: () => void;
 }) {
-  const lexical = asRecord(report.lexicalAnalysis);
-  const summary = asRecord(lexical?.summary);
-  const stats = asRecord(summary?.stats);
-  const keywords = asRecordArray(lexical?.keywords);
-  const phrases = asRecordArray(lexical?.phraseKeywords);
-  const summarySentences = asRecordArray(lexical?.extractiveSummary);
+  const atHelper = step === "helper";
+  return (
+    <>
+      <h2>Reading the captions</h2>
+      <p role="status">
+        {!atHelper
+          ? "Asking YouTube directly…"
+          : helperState === "running"
+            ? "The helper is reading the captions. This can take a minute."
+            : "Asking the helper on this computer. If your browser asks whether this page may contact it, allow it."}
+      </p>
+      <ol className="pipeline-list">
+        <li className="pipeline-active">
+          <span aria-hidden="true">{atHelper ? "–" : "…"}</span>
+          {atHelper ? "YouTube refused this page, which is usual" : "Ask YouTube directly"}
+        </li>
+        <li className={atHelper ? "pipeline-active" : ""}>
+          <span aria-hidden="true">{atHelper ? "…" : "·"}</span>
+          Ask the helper on this computer
+        </li>
+        <li>
+          <span aria-hidden="true">·</span>
+          Show the transcript
+        </li>
+      </ol>
+      <div className="browser-action-group">
+        <button type="button" className="tool-button" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </>
+  );
+}
+
+function ResultHeader({
+  headingRef,
+  result,
+  onLanguage,
+}: {
+  headingRef: React.RefObject<HTMLHeadingElement | null>;
+  result: Result;
+  onLanguage: (language: string) => void;
+}) {
+  const { acquisition, origin, report, requestedLanguage, source } = result;
+  const duration = report.video.durationSeconds;
+  const facts = [
+    source.channel,
+    source.language ? languageName(source.language) : null,
+    source.automatic === null ? null : source.automatic ? "automatic captions" : "captions",
+    duration === null ? null : clockTime(duration),
+  ].filter(Boolean);
 
   return (
-    <div className="report-stack">
-      <section>
-        <div className="section-heading">
-          <div>
-            <span>Coverage</span>
-            <h2>What Pages actually acquired</h2>
-          </div>
-          <a href={report.video.sourceUrl} target="_blank" rel="noreferrer">
-            Open on YouTube
-          </a>
-        </div>
-        <dl className="metadata-list">
-          <MetadataRow label="Video" value={report.video.youtubeId} />
-          <MetadataRow label="Channel" value={report.video.channel} />
-          <MetadataRow
-            label="Captions"
-            value={`${formatNumber(report.video.transcriptSegments)} timed segments`}
-          />
-          <MetadataRow
-            label="Acquisition"
-            value={
-              acquisition
-                ? `${acquisition.endpoint}/${acquisition.client} · ${acquisition.track.name}`
-                : "Transcript supplied in browser"
-            }
-          />
-          <MetadataRow label="Duration" value={formatDuration(report.video.durationSeconds)} />
-          <MetadataRow label="Views" value={formatOptionalNumber(report.video.viewCount)} />
-        </dl>
-        {report.video.description ? (
-          <p className="video-description">{report.video.description}</p>
-        ) : null}
-      </section>
-
-      <section>
-        <div className="section-heading">
-          <div>
-            <span>Language</span>
-            <h2>Transcript analysis</h2>
-          </div>
-          <span className="muted-label">
-            {report.streams[0]
-              ? `${sourceKindLabel(report.streams[0].sourceKind)} · ${report.streams[0].language ?? "unknown language"}`
-              : "No stream"}
-          </span>
-        </div>
-        <p className="browser-provenance">
-          {formatNumber(readNumber(stats?.words) ?? 0)} words · {valueOrDash(summary?.uniqueTerms)}
-          {" unique terms · "}
-          {formatRatio(summary?.lexicalDiversity)} lexical diversity
+    <>
+      {origin === "example" ? <span className="phase-badge">Example</span> : null}
+      <h2 ref={headingRef} tabIndex={-1}>
+        {source.title ?? (origin === "pasted" ? "Your transcript" : "Captions of this video")}
+      </h2>
+      {facts.length ? <p>{facts.join(" · ")}</p> : null}
+      {origin === "example" ? (
+        <p>
+          A short talk written for this page, so there is no video behind its times. A real video
+          gives the same view, with times that open it at that moment.
         </p>
-        {summarySentences.length ? (
-          <div className="summary-block">
-            <h3>Extractive summary</h3>
-            <ol>
-              {summarySentences.map((sentence, index) => (
-                <li key={`${readString(sentence.text) ?? "summary"}-${index}`}>
-                  {readString(sentence.text)}
-                </li>
+      ) : null}
+      {source.automatic ? (
+        <p>
+          Speech recognition wrote these captions, and YouTube may have translated them. Expect
+          mistakes, most of all in names.
+        </p>
+      ) : null}
+      {acquisition ? (
+        <>
+          {requestedLanguage && !sameLanguage(requestedLanguage, acquisition.track.languageCode) ? (
+            <p role="status">
+              There are no {languageName(requestedLanguage)} captions for this video.
+            </p>
+          ) : null}
+          <div className="language-choice">
+            <label htmlFor="caption-language">Caption language</label>
+            <select
+              id="caption-language"
+              value={acquisition.track.languageCode}
+              onChange={(event) => onLanguage(event.target.value)}
+            >
+              {languageChoices(acquisition).map(({ code, name }) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
               ))}
-            </ol>
+            </select>
           </div>
-        ) : null}
-        <div className="analysis-columns">
-          <AnalysisList title="Keywords" items={keywords.map(termLabel).filter(Boolean)} />
-          <AnalysisList title="Key phrases" items={phrases.map(termLabel).filter(Boolean)} />
+        </>
+      ) : null}
+      {origin === "pasted" ? null : (
+        <div className="browser-action-group">
+          <CopyButton label="Copy link to this page" text={() => window.location.href} />
         </div>
-      </section>
-
-      <CanonicalNerPanel key={revision} report={report} />
-
-      <section>
-        <div className="section-heading">
-          <div>
-            <span>Evidence</span>
-            <h2>Timestamped transcript</h2>
-          </div>
-          <span className="muted-label">{formatNumber(report.segments.length)} segments</span>
-        </div>
-        <div className="transcript-list">
-          {report.segments.map((segment) => (
-            <article key={segment.segmentId} className="transcript-segment">
-              {segment.startSeconds !== null ? (
-                <a
-                  className="timestamp"
-                  href={`${report.video.sourceUrl}&t=${Math.floor(segment.startSeconds)}s`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {formatTimestamp(segment.startSeconds)}
-                </a>
-              ) : (
-                <span className="timestamp">—</span>
-              )}
-              <p>{segment.text}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <section>
-        <div className="section-heading">
-          <div>
-            <span>Provenance</span>
-            <h2>Caption extraction boundary</h2>
-          </div>
-        </div>
-        <p className="browser-provenance">
-          {acquisition?.transport === "local-yt-dlp"
-            ? `Direct browser acquisition was unavailable. Pages sent the canonical YouTube URL and language preferences to the loopback youtube-corpus process, which fetched ${acquisition.track.name} with yt-dlp. No Postgres persistence or third-party CORS relay was used.`
-            : acquisition
-              ? `The browser requested an InnerTube player response, selected ${acquisition.track.name}, fetched its signed timed-text URL directly from YouTube, and converted json3 to WebVTT in Rust/WASM. No youtube-corpus server, Postgres database, or third-party CORS relay was used.`
-              : "The report uses transcript evidence supplied by you. No youtube-corpus server, Postgres database, or third-party relay was used."}
-        </p>
-        <details className="raw-details">
-          <summary>Raw browser analysis metadata</summary>
-          <pre>{JSON.stringify(report.video.metadata, null, 2)}</pre>
-        </details>
-      </section>
-    </div>
-  );
-}
-
-function PipelineStep({ label, active }: { label: string; active: boolean }) {
-  return (
-    <li className={active ? "pipeline-active" : ""}>
-      <span aria-hidden="true">{active ? "✓" : "·"}</span>
-      {label}
-    </li>
-  );
-}
-
-function MetadataRow({ label, value }: { label: string; value: string | null | undefined }) {
-  if (!value || value === "—") return null;
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
-  );
-}
-
-function AnalysisList({ title, items }: { title: string; items: string[] }) {
-  return (
-    <div className="analysis-card">
-      <h3>{title}</h3>
-      {items.length ? (
-        <ul>
-          {items.slice(0, 16).map((item) => (
-            <li key={item}>{item}</li>
-          ))}
-        </ul>
-      ) : (
-        <p className="muted-label">No results.</p>
       )}
-    </div>
+    </>
   );
 }
 
-function acquisitionErrorMessage(error: unknown) {
-  if (error instanceof BrowserYouTubeAcquisitionError) {
-    const evidence = error.attempts
-      .map((attempt) => `${attempt.endpoint}/${attempt.client}/${attempt.stage}: ${attempt.detail}`)
-      .join(" · ");
-    return evidence ? `${error.message} Attempts: ${evidence}` : error.message;
-  }
-  return errorMessage(error);
+const NO_SOURCE: TranscriptSource = {
+  url: null,
+  title: null,
+  channel: null,
+  language: null,
+  automatic: null,
+};
+
+/** Stands in for the video of a transcript that came without a link. */
+const NO_VIDEO: ParsedYouTubeUrl = {
+  videoId: "transcript",
+  canonicalUrl: "",
+  embedUrl: "",
+  thumbnailUrl: "",
+};
+
+function withLanguage(report: VideoAnalysisReport, language: string): VideoAnalysisReport {
+  return { ...report, streams: report.streams.map((stream) => ({ ...stream, language })) };
 }
 
-function initialVideoUrl() {
-  if (typeof window === "undefined") return "";
-  return new URLSearchParams(window.location.search).get("url") ?? "";
+function linkParameters() {
+  const parameters = new URLSearchParams(
+    typeof window === "undefined" ? "" : window.location.search,
+  );
+  return {
+    url: parameters.get("url") ?? "",
+    language: parameters.get("lang"),
+    example: parameters.has("example"),
+  };
 }
 
-function persistWorkbenchUrl(sourceUrl: string) {
-  if (typeof window === "undefined") return;
+function rememberVideo(video: ParsedYouTubeUrl, language: string | null) {
+  replaceParameters({ url: video.canonicalUrl, lang: language, example: null });
+}
+
+function rememberExample() {
+  replaceParameters({ url: null, lang: null, example: "1" });
+}
+
+function replaceParameters(values: Record<string, string | null>) {
   const url = new URL(window.location.href);
-  url.searchParams.set("url", sourceUrl);
-  window.history.replaceState(null, "", url);
-}
-
-function phaseLabel(phase: Phase) {
-  switch (phase) {
-    case "fetching":
-      return "Fetching";
-    case "analyzing":
-      return "Analyzing";
-    case "done":
-      return "Complete";
-    case "error":
-      return "Needs attention";
-    default:
-      return "Ready";
+  for (const [name, value] of Object.entries(values)) {
+    if (value === null) url.searchParams.delete(name);
+    else url.searchParams.set(name, value);
   }
-}
-
-function sourceKindLabel(sourceKind: string) {
-  if (sourceKind === "caption_manual") return "Manual captions";
-  if (sourceKind === "caption_auto") return "Automatic captions";
-  if (sourceKind === "asr") return "ASR";
-  return sourceKind;
-}
-
-function termLabel(item: JsonRecord) {
-  const text = readString(item.text ?? item.term);
-  const count = readNumber(item.count);
-  return text ? (count ? `${text} · ${formatNumber(count)}` : text) : "";
-}
-
-function asRecord(value: unknown): JsonRecord | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as JsonRecord)
-    : null;
-}
-
-function asRecordArray(value: unknown): JsonRecord[] {
-  return Array.isArray(value)
-    ? value.map(asRecord).filter((item): item is JsonRecord => item !== null)
-    : [];
-}
-
-function readString(value: unknown) {
-  return typeof value === "string" ? value : null;
-}
-
-function readNumber(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function valueOrDash(value: unknown) {
-  const number = readNumber(value);
-  if (number !== null) return formatNumber(number);
-  const text = readString(value);
-  return text ?? "—";
-}
-
-function formatNumber(value: number) {
-  return new Intl.NumberFormat().format(value);
-}
-
-function formatOptionalNumber(value: number | null) {
-  return value === null ? "—" : formatNumber(value);
-}
-
-function formatRatio(value: unknown) {
-  const number = readNumber(value);
-  return number === null ? "—" : number.toFixed(3);
-}
-
-function formatDuration(seconds: number | null) {
-  if (seconds === null) return "—";
-  const total = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const remainder = total % 60;
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`
-    : `${minutes}:${String(remainder).padStart(2, "0")}`;
-}
-
-function formatTimestamp(seconds: number | null) {
-  return formatDuration(seconds);
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  window.history.replaceState(null, "", url);
 }
