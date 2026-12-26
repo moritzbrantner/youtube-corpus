@@ -20,7 +20,7 @@ jobs:
       actions: read
       contents: read
       packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/build-artifact.yml@5291d5162b128faca9dd83edba24e7342730e604
+    uses: moritzbrantner/reusable-workflows/.github/workflows/build-artifact.yml@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
     with:
       source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
       artifact_key: youtube-corpus-embedded-web-v1
@@ -137,7 +137,7 @@ jobs:
           ref: ${{ needs.build-web-artifact.outputs.source_sha }}
 
       - name: Consume verified embedded web artifact
-        uses: moritzbrantner/reusable-workflows/.github/actions/consume-build-artifact@5291d5162b128faca9dd83edba24e7342730e604
+        uses: moritzbrantner/reusable-workflows/.github/actions/consume-build-artifact@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
         with:
           producer_run_id: ${{ needs.build-web-artifact.outputs.producer_run_id }}
           receipt_artifact_name: ${{ needs.build-web-artifact.outputs.receipt_artifact_name }}
@@ -163,7 +163,7 @@ jobs:
     needs: ["build-web-artifact", "repository-validation", "artifact-validation"]
     runs-on: ubuntu-latest
     steps:
-      - uses: moritzbrantner/reusable-workflows/.github/actions/merge-ready@b0f25f241d76af2584dfc9e375084ff5c5cb97da
+      - uses: moritzbrantner/reusable-workflows/.github/actions/merge-ready@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
         with:
           needs: ${{ toJSON(needs) }}
           required: '["build-web-artifact", "repository-validation", "artifact-validation"]'
