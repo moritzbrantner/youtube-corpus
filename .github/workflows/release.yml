@@ -50,7 +50,7 @@ jobs:
       actions: read
       contents: read
       packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/build-artifact.yml@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
+    uses: moritzbrantner/reusable-workflows/.github/workflows/build-artifact.yml@2e5f88197cc3066427e75994677a8fc0074f9c55 # main
     with:
       source_sha: ${{ github.sha }}
       artifact_key: youtube-corpus-embedded-web-v1
@@ -117,7 +117,7 @@ jobs:
           fi
 
       - name: Consume verified embedded web artifact
-        uses: moritzbrantner/reusable-workflows/.github/actions/consume-build-artifact@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
+        uses: moritzbrantner/reusable-workflows/.github/actions/consume-build-artifact@2e5f88197cc3066427e75994677a8fc0074f9c55 # main
         with:
           producer_run_id: ${{ needs.web-artifact.outputs.producer_run_id }}
           receipt_artifact_name: ${{ needs.web-artifact.outputs.receipt_artifact_name }}
@@ -200,7 +200,7 @@ jobs:
           sha256sum youtube-corpus-v${{ needs.prepare.outputs.version }}-* > SHA256SUMS
 
       - name: Upload release assets
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag_name }}
           name: youtube-corpus ${{ needs.prepare.outputs.tag_name }}

@@ -29,10 +29,10 @@
     "verify:startup": "bun test tests/startup.test.ts --timeout 300000"
   },
   "dependencies": {
-    "@moenarch/editor-core": "git+https://github.com/moritzbrantner/editor-core.git#982ece206f538ee8cc708c2964828fa3300f8ad4",
-    "@moritzbrantner/graph-editor": "git+https://github.com/moritzbrantner/graph-editor.git#34ec8b961f5b59929611cad543b42ed5d413f5bf",
+    "@moenarch/editor-core": "git+https://github.com/moritzbrantner/editor-core.git#8f04c397b79c033b745f7d929948049eee5e9e10",
+    "@moritzbrantner/graph-editor": "git+https://github.com/moritzbrantner/graph-editor.git#55f9ab5a55fcbc65f4dfaf903c952ef2d1a299a8",
     "@moritzbrantner/ui": "1.1.0",
-    "@moritzbrantner/workflow-editor": "git+https://github.com/moritzbrantner/workflow-editor.git#ecc9d0325e1c25eb67f3563ee936f5cb84e31318",
+    "@moritzbrantner/workflow-editor": "git+https://github.com/moritzbrantner/workflow-editor.git#ddffc190249db060dca5e92db98456a06aebf65f",
     "@tanstack/react-query": "^5.100.6",
     "lucide-react": "^1.7.0",
     "react": "^19.2.5",
